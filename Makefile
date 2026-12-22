@@ -19,10 +19,10 @@ monitor:
 simulator: browser
 	.venv/bin/python simulator/web.py
 browser: .tools/web/firmware.js
-.tools/web/firmware.js: src/main.cpp $(wildcard src/*.h simulator/*.h) scripts/browser.sh lib/lodepng/lodepng.cpp
+.tools/web/firmware.js: src/main.cpp $(wildcard src/*.h simulator/*.h) scripts/browser.sh lib/lodepng/lodepng.cpp lib/stb/stb_image.h
 	./scripts/browser.sh
 
-.tools/frame: simulator/frame.cpp src/radar.h src/inter.h
+.tools/frame: simulator/frame.cpp src/radar.h src/inter.h src/airport_font.h
 	mkdir -p .tools
 	clang++ -std=c++17 -O2 simulator/frame.cpp -o .tools/frame
 
@@ -51,6 +51,8 @@ refresh-test:
 	mkdir -p .tools
 	$(CXX) -std=c++11 -Wall -Wextra -Werror tests/refresh.cpp -o .tools/refresh-test
 	.tools/refresh-test
+	$(CXX) -std=c++17 -Wall -Wextra -pthread tests/providers.cpp -o .tools/providers-test
+	.tools/providers-test
 
 .PHONY: touch-test
 touch-test:

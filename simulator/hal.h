@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -77,17 +78,38 @@ int writeSetting(const char *key,const void *src,int n){
     return n;
 }
 #else
-EM_JS(int,browserGet,(const char *url,uint8_t *dest,int limit),{
+EM_JS(int,readLocalAirport,(int index,char *label,char *station,double *lat,double *lon),{
+    const row=(Module["localAirports"]||[])[index];
+    if(!Array.isArray(row)||row.length!==4)return 0;
+    const [name,icao,y,x]=row;
+    if(typeof name!=="string"||!name||typeof icao!=="string"||!/^[A-Z]{4}$/.test(icao)
+       ||!Number.isFinite(y)||!Number.isFinite(x)||Math.abs(y)>85||Math.abs(x)>180)return 0;
+    stringToUTF8(name,label,26);
+    stringToUTF8(icao,station,5);
+    HEAPF64[lat>>3]=y;HEAPF64[lon>>3]=x;
+    return 1;
+});
+EM_JS(void,browserPurge,(),{
+    const req=new XMLHttpRequest();
+    req.open('POST','/purge',false);
+    try{req.send();}catch{}
+});
+EM_JS(int,browserGet,(const char *url,uint8_t *dest,int limit,const char *auth,const char *body,uint32_t *retry,uint32_t *age),{
     try{
         const xhr=new XMLHttpRequest();
-        xhr.open('GET','/feed?url='+encodeURIComponent(UTF8ToString(url)),false);
+        const key=UTF8ToString(auth),form=UTF8ToString(body);
+        xhr.open(key||form?'POST':'GET','/feed?url='+encodeURIComponent(UTF8ToString(url)),false);
         xhr.responseType='arraybuffer';
-        xhr.send();
+        xhr.send(key||form?JSON.stringify({key,form}):null);
+        const pause=xhr.getResponseHeader('Retry-After');
+        HEAPU32[retry>>2]=Math.min(2592000,Math.max(0,Number(pause)||Math.ceil((Date.parse(pause)-Date.now())/1000)||0));
+        const ttl=xhr.getResponseHeader('X-Cache-TTL');
+        if(ttl!==null)HEAPU32[age>>2]=Number(ttl);
         if(xhr.status!==200)return -xhr.status;
         if(!xhr.response||xhr.response.byteLength>limit)return 0;
         HEAPU8.set(new Uint8Array(xhr.response),dest);
         return xhr.response.byteLength;
-    }catch(e){console.warn(e);return 0;}
+    }catch(e){return 0;}
 });
 EM_JS(int,readSetting,(const char *key,void *dst,int n),{
     try{

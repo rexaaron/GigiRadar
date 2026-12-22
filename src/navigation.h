@@ -6,13 +6,13 @@
 namespace navigation {
 enum class Screen : uint8_t {
     Boot, Scan, List, Keys, Open, Joining, Failed, Online, Forget,
-    Radar, Weather, Settings, Panel, Calibration, Updates, UpdateSettings, UpdateEntry,
+    Radar, Aircraft, Route, Weather, Settings, Providers, ProviderEdit, ProviderStatus, ProviderKey, Panel, Calibration, Updates, UpdateSettings, UpdateEntry,
     Airports, Location, Search, Results, Coords, Station, Slots, Confirm, Count
 };
 enum class Event : uint8_t {
     Scan, Scanned, Credentials, OpenNetwork, Connect, Connected, Timeout, Disconnect,
-    Wifi, Forget, Back, Radar, Weather, Settings, Display, Calibrate, Updates, Configure,
-    EditUpdate, SaveUpdate, Locations, SelectPreset, EditLocation, Find, Submit,
+    Wifi, Forget, Back, Aircraft, Route, Radar, Weather, Settings, Display, Calibrate, Updates, Configure,
+    Providers, EditProvider, ProviderStatus, ProviderKey, EditUpdate, SaveUpdate, Locations, SelectPreset, EditLocation, Find, Submit,
     Coordinates, Station, Apply, Preview, SavePreset, PickSlot, Replace, Count
 };
 
@@ -36,6 +36,8 @@ constexpr Edge edges[]={
     {S::Online,E::Forget,S::Forget}, {S::Forget,E::Back,S::Online},
     {S::Forget,E::Scan,S::Scan},
 
+    {S::Aircraft,E::Route,S::Route}, {S::Route,E::Back,S::Aircraft},
+    {S::Radar,E::Aircraft,S::Aircraft}, {S::Aircraft,E::Back,S::Radar},
     {S::Radar,E::Radar,S::Radar}, {S::Radar,E::Weather,S::Weather},
     {S::Radar,E::Settings,S::Settings}, {S::Radar,E::Locations,S::Airports},
     {S::Weather,E::Radar,S::Radar}, {S::Weather,E::Weather,S::Weather},
@@ -46,6 +48,11 @@ constexpr Edge edges[]={
     {S::Panel,E::Back,S::Settings}, {S::Panel,E::Calibrate,S::Calibration},
     {S::Calibration,E::Back,S::Panel},
 
+    {S::Settings,E::Providers,S::Providers}, {S::Providers,E::Back,S::Settings},
+    {S::Providers,E::EditProvider,S::ProviderEdit}, {S::ProviderEdit,E::Back,S::Providers},
+    {S::ProviderEdit,E::ProviderStatus,S::ProviderStatus}, {S::ProviderStatus,E::Back,S::ProviderEdit},
+    {S::ProviderStatus,E::ProviderKey,S::ProviderKey}, {S::ProviderKey,E::Back,S::ProviderStatus},
+    {S::ProviderKey,E::Apply,S::ProviderStatus},
     {S::Settings,E::Updates,S::Updates}, {S::Updates,E::Back,S::Settings},
     {S::Updates,E::Configure,S::UpdateSettings},
     {S::UpdateSettings,E::Back,S::Updates}, {S::UpdateSettings,E::SaveUpdate,S::Updates},
@@ -67,7 +74,8 @@ constexpr Edge edges[]={
 
 inline bool needsNetwork(Screen s){
     switch(s){
-    case Screen::Online: case Screen::Forget: case Screen::Radar: case Screen::Weather:
+    case Screen::Online: case Screen::Forget: case Screen::Radar: case Screen::Aircraft: case Screen::Route: case Screen::Weather:
+    case Screen::Providers: case Screen::ProviderEdit: case Screen::ProviderKey: case Screen::ProviderStatus:
     case Screen::Settings: case Screen::Panel: case Screen::Calibration:
     case Screen::Updates: case Screen::UpdateSettings: case Screen::UpdateEntry:
     case Screen::Airports: case Screen::Location: case Screen::Search: case Screen::Results:

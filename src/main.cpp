@@ -16,6 +16,7 @@
 #include <vector>
 #include <algorithm>
 #include "navigation.h"
+#include "providers.h"
 #ifdef GIGI_UI_TEST
 #include "../tests/ui_peripherals.h"
 #else
@@ -24,6 +25,7 @@
 #include "ota_config.h"
 #include "calibration.h"
 #include "refresh.h"
+#include "tracks.h"
 
 namespace {
 TFT_eSPI lcd;
@@ -71,6 +73,7 @@ void online();
 void keyboard(bool station=false);
 char keyAt(int i,bool station);
 #include "desk.h"
+#include "provider_controls.h"
 
 bool savedLogin(){
     return storage&&prefs.isKey("profile")&&prefs.getBytesLength("profile")==sizeof current
@@ -245,6 +248,13 @@ void tap(int x,int y){
             go(networks[i].auth==WIFI_AUTH_OPEN?Event::OpenNetwork:Event::Credentials);
         }
         return;
+    case Screen::Route:
+        if(x>=161&&y<40)go(Event::Back);
+        return;
+    case Screen::Aircraft:
+        if(x>=161&&y<45)go(Event::Back);
+        else if(y>=207&&y<261&&aircraft::trip.available)go(Event::Route);
+        return;
     case Screen::Station: case Screen::Keys:
         return keyTap(x,y);
     case Screen::Open:
@@ -276,6 +286,8 @@ void tap(int x,int y){
     case Screen::Location: case Screen::Search: case Screen::Results:
     case Screen::Coords: case Screen::Confirm:
         return locationTap(x,y);
+    case Screen::Providers: case Screen::ProviderEdit: case Screen::ProviderKey: case Screen::ProviderStatus:
+        return sources::tap(x,y);
     case Screen::Updates: case Screen::UpdateSettings: case Screen::UpdateEntry:
         return updateControls::tap(x,y);
     case Screen::Settings: case Screen::Panel: case Screen::Airports:
@@ -293,6 +305,10 @@ void go(Event event){
     observe(before,event,flow.target(event));
 #endif
     if(!flow.dispatch(event))return;
+    if(before==Screen::ProviderKey)memset(sources::input,0,sizeof sources::input);
+    if(before==Screen::Route)aircraft::closeRoute();
+    if((before==Screen::Aircraft||before==Screen::Route)&&
+       screen()!=Screen::Aircraft&&screen()!=Screen::Route)aircraft::close();
     if(before==Screen::Results&&searching){
         ++view.revision;
         busy=searching=false;
@@ -317,12 +333,23 @@ void go(Event event){
         message("Forget network?","Delete login and disconnect");
         ui.button(2,255,118,60,"Cancel");ui.button(120,255,118,60,"Forget",true);
         return flushDisplay();
+    case Screen::Route: return aircraft::openRoute();
+    case Screen::Aircraft:
+        if(before==Screen::ProviderKey)memset(sources::input,0,sizeof sources::input);
+    if(before==Screen::Route)return aircraft::draw();
+        return aircraft::open();
     case Screen::Radar: case Screen::Weather:
         view.weather=screen()==Screen::Weather;
         if(view.weather)panPending=false;
         if(event==Event::Connected)return startDesk();
         requestFrame();
         return displayFrame();
+    case Screen::Providers:
+        if(event==Event::Providers){sources::sheet=0;sources::notice="";sources::confirmAt=0;}
+        return sources::list();
+    case Screen::ProviderEdit: return sources::edit();
+    case Screen::ProviderStatus: return sources::status();
+    case Screen::ProviderKey: return sources::key();
     case Screen::Settings: return settings();
     case Screen::Panel: return panelCheck();
     case Screen::Calibration: return calibration::start();
@@ -408,7 +435,7 @@ void pollTouch(bool canceled=false){
         auto second=calibration::active.apply({((data[7]&15)<<8)|data[8],((data[9]&15)<<8)|data[10]});
         span=hypot(first.x-second.x,first.y-second.y);
         if(!pinch){pinch=true;initial=span;}
-    }else if(!pinch&&origin==flow.revision()&&screen()==Screen::Radar&&y0>=44&&y0<208&&
+    }else if(!pinch&&origin==flow.revision()&&screen()==Screen::Radar&&y0>=radar::top&&y0<radar::mapEnd&&
              (abs(x-lastX)>=4||abs(y-lastY)>=4)&&(dragging||abs(x-x0)>=10||abs(y-y0)>=10)){
         previewPan(x-x0,y-y0);
         lastX=x;lastY=y;
@@ -452,6 +479,7 @@ void setup(){
 #endif
     pinMode(backlight,OUTPUT);
     storage=prefs.begin("gigiradar",false);
+    if(storage)providers::load(prefs);
     calibration::load();
     uint8_t flags=storage?prefs.getUChar("panel",1):1;
     inverted=flags&1;rotated=flags&2;
@@ -511,6 +539,8 @@ void loop() {
     }
 #endif
     if (touchReady) { pollTouch(); updateNetwork(); updateDesk(); }
+    if(storage)providers::checkpoint(prefs);
+    if(screen()==Screen::ProviderStatus&&millis()-sources::drawn>=1000)sources::status();
 #ifndef GIGI_SIMULATOR
     updates::tick(storage&&touchReady&&surface.pixels&&WiFi.getMode()==WIFI_STA&&
         (screen()==Screen::Joining||WiFi.status()!=WL_CONNECTED||initialized));

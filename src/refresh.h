@@ -11,11 +11,11 @@ struct Refresh {
         holdMs=(seconds>86400?86400:seconds)*1000u;
     }
     bool limited(uint32_t now)const{return holdMs&&now-heldAt<holdMs;}
-    bool due(uint32_t now,uint32_t received,bool visible,bool cached)const{
+    bool due(uint32_t now,uint32_t received,bool visible,bool cached,uint32_t active=5000,uint32_t idle=15000)const{
         if(limited(now))return false;
         if(!visible)return false;
         if(holdMs||!cached)return true;
-        return now-received>=(now-lastInput<60000u?15000u:210000u);
+        return now-received>=(now-lastInput<60000u?active:idle);
     }
 };
 }

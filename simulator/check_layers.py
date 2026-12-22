@@ -1,5 +1,6 @@
 """Offline regression checks for projection, aircraft icons and compositing."""
 import json
+from uuid import uuid4
 import reports
 import unittest
 from unittest.mock import patch
@@ -10,20 +11,31 @@ import web
 
 class MapTests(unittest.TestCase):
     def test_browser_transport(self):
-        for url in ('https://tile.openstreetmap.org/14/8191/8191.png',
+        for url in ('https://hexdb.io/api/v2/aircraft/4010EE',
+                    'https://hexdb.io/static/aircraft-images/G-EZBZ-thumb.jpg',
+                    'https://t.plnspttrs.net/12345/1234567_0123456789_t.jpg',
+                    'https://vrs-standing-data.adsb.lol/routes/EI/EIN17A.json',
+                    'https://api.adsbdb.com/v0/callsign/EIN17A',
+                    'https://hexdb.io/api/v2/routes/EIN17A',
+                    'https://tile.openstreetmap.org/14/8191/8191.png',
                     'https://api.adsb.lol/v2/lat/-33.86880/lon/151.20930/dist/1',
                     'https://aviationweather.gov/api/data/metar?ids=EHAM&format=json'):
             self.assertTrue(web.FEEDS.fullmatch(url))
         self.assertEqual(web.feed("https://example.com/")[0],400)
+        for url in ("https://hexdb.io/api/v2/aircraft/ABCDEF/other",
+                    "https://hexdb.io/static/aircraft-images/../invalid-thumb.jpg",
+                    "https://vrs-standing-data.adsb.lol/routes/EI/EIN17A.json?q=1"):
+            self.assertEqual(web.feed(url)[0],400)
         self.assertEqual(web.feed("https://tile.openstreetmap.org/../private")[0],400)
 
     def test_submitted_search_cache(self):
         url=('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1'
              '&namedetails=1&accept-language=en&limit=6&q=AMS%20airport')
         with patch.object(web,'cache',{}), patch.object(web,'last_search',0), \
-             patch.object(web.requests,'get') as get, patch.object(web.time,'sleep') as sleep:
+             patch.object(web.requests.Session,'request') as get, patch.object(web.time,'sleep') as sleep:
             response=get.return_value.__enter__.return_value
             response.status_code=200
+            response.headers={}
             response.raw.read.return_value=b'[]'
             self.assertEqual(web.feed(url),(200,b'[]'))
             self.assertEqual(web.feed(url),(200,b'[]'))
@@ -31,12 +43,48 @@ class MapTests(unittest.TestCase):
             web.feed(url.replace('AMS','LHR'))
             self.assertGreaterEqual(sleep.call_args[0][0],1.0)
 
+    def test_provider_proxy(self):
+        token=str(uuid4())
+        maps={'maps.geoapify.com/v1/tile/osm-bright':'apiKey',
+              'tiles.stadiamaps.com/tiles/alidade_smooth':'api_key',
+              'api.thunderforest.com/outdoors':'apikey'}
+        with patch.object(web.requests.Session,'request') as send:
+            response=send.return_value.__enter__.return_value
+            response.headers={'Retry-After':'60','Cache-Control':'private, no-store'}
+            response.status_code=429
+            response.raw.read.return_value=b''
+            for base,key in maps.items():
+                url='https://'+base+'/8/128/90.png'
+                meta={}
+                self.assertEqual(web.feed(url,token,meta=meta)[0],429)
+                self.assertEqual(meta,{'Retry-After':'60','X-Cache-TTL':'0'})
+                opts=send.call_args.kwargs
+                self.assertEqual(opts['params'],{key:token})
+                self.assertFalse(opts['allow_redirects'])
+                self.assertNotIn(token,send.call_args.args[1])
+            sky='https://opensky-network.org/api/states/all?lamin=20.00000&lomin=-65.00000&lamax=22.00000&lomax=-61.00000'
+            self.assertEqual(web.feed(sky,'Bearer '+token)[0],429)
+            self.assertIn('Authorization',send.call_args.kwargs['headers'])
+            self.assertEqual(web.feed('https://api.adsb.lol/v2/lat/52.31000/lon/4.78000/dist/10',token)[0],429)
+            self.assertIn('x-api-key',send.call_args.kwargs['headers'])
+            url='https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token'
+            form='grant_type=client_credentials&client_id='+token+'&client_secret='+token
+            self.assertEqual(web.feed(url,form=form)[0],429)
+            self.assertEqual(send.call_args.args[0],'POST')
+            self.assertEqual(send.call_args.kwargs['data'],form)
+            send.reset_mock()
+            self.assertEqual(web.feed(sky,form=form)[0],400)
+            self.assertEqual(web.feed('https://hexdb.io/api/v2/routes/EIN17A',token)[0],400)
+            self.assertEqual(web.feed(sky,'Bearer '+token+'\n')[0],400)
+            self.assertEqual(web.feed(url+'?extra=1',form=form)[0],400)
+            send.assert_not_called()
+
     def test_alignment(self):
         for center in server.CENTERS.values():
             for z in range(8,12):
                 traffic={'aircraft':[dict(lat=center[0],lon=center[1],t='C172')]}
                 plane=server.visible(traffic,center,z)[0]
-                self.assertEqual(plane[5:8],[120,126,1])
+                self.assertEqual(plane[5:8],[120,132,1])
                 x,y=layers.project(*center,z)
                 low=layers.project(*center,7)
                 for a,b in zip((x,y),low):
@@ -64,7 +112,7 @@ class MapTests(unittest.TestCase):
                 dry,wet=frame(False),frame(True)
                 self.assertEqual(len(wet),153600)
                 self.assertNotEqual(wet[32000:32002],dry[32000:32002])
-                pos=(126*240+120)*2
+                pos=(132*240+120)*2
                 self.assertEqual(wet[pos:pos+2],dry[pos:pos+2])
                 self.assertEqual(int.from_bytes(wet[pos:pos+2],'little'),0x47f3)
 
@@ -74,10 +122,10 @@ class MapTests(unittest.TestCase):
                 layers.background.cache_clear()
                 return layers.background((0,0),8).getpixel((0,0))
         try:
-            self.assertEqual(layers.MAP_SIZE,(240,164))
+            self.assertEqual(layers.MAP_SIZE,(240,184))
             self.assertEqual(chart((170,211,223)),(6,23,37))
-            self.assertEqual(chart((255,255,255)),(20,42,54))
-            self.assertEqual(chart((0,0,0)),(72,94,106))
+            self.assertEqual(chart((255,255,255)),(22,44,56))
+            self.assertEqual(chart((0,0,0)),(81,103,115))
         finally:
             layers.background.cache_clear()
 
@@ -86,7 +134,7 @@ class MapTests(unittest.TestCase):
         aircraft=[dict(lat=center[0],lon=center[1]+offset,t=t,hex=str(i))
                   for i,(offset,t) in enumerate([(0,'C172'),(.3,'A320'),(-.3,'C172')])]
         with patch.object(server,'fetch',return_value=dict(aircraft=aircraft,stamp=0,error=False)), \
-             patch.object(layers,'render',return_value=(bytes(240*164*3),dict(map=True,wx='off'))):
+             patch.object(layers,'render',return_value=(bytes(240*184*3),dict(map=True,wx='off'))):
             data=server.make_frame('AMS',8,False,{})
             end=4+int.from_bytes(data[:4],'little')
             meta=json.loads(data[4:end])
@@ -96,8 +144,8 @@ class MapTests(unittest.TestCase):
             for x,y,ident,kind in meta['planes']:
                 self.assertEqual(rgb(x,y),{'0':0x47f3,'1':0xfe09,'2':0x4ebf}[ident])
             self.assertEqual(len(meta['planes']),3)
-            self.assertEqual(rgb(40,266),0x47f3)
-            self.assertNotEqual(rgb(120,266),0x47f3)
+            self.assertEqual(rgb(40,272),0x47f3)
+            self.assertNotEqual(rgb(120,272),0x47f3)
 
     def test_preset_coordinates(self):
         args={'lat':['-33.8688'],'lon':['151.2093']}

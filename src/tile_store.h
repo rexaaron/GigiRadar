@@ -7,6 +7,7 @@ constexpr uint32_t ttl=7*24*60*60;
 #ifdef __EMSCRIPTEN__
 // The simulator transport already has a disk cache.
 void mount(){}
+void clear(){browserPurge();}
 bool load(uint32_t){return false;}
 void save(uint32_t){}
 void flush(){}
@@ -59,6 +60,13 @@ bool load(uint32_t key){
 struct Pending {uint32_t key;size_t bytes;uint8_t *png;};
 Pending pending[4];
 int count=0;
+void clear(){
+    if(!enabled)return;
+    for(unsigned i=0;i<slots;i++)if(index[i].magic){
+        LittleFS.remove(filename(i));
+        index[i]={};
+    }
+}
 void save(uint32_t key){
     if(!enabled||maps.size>96*1024||count>=4||time(nullptr)<1700000000)return;
     auto copy=static_cast<uint8_t*>(ps_malloc(maps.size));

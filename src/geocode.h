@@ -11,6 +11,7 @@ String fold(const char *text){
     while(*p){
         unsigned c=*p++;
         if(c>=32&&c<=126)s+=char(c);
+        else if(c==226&&p[0]==128&&(p[1]==147||p[1]==148)){s+='-';p+=2;}
         else if(c==195&&*p>=128&&*p<=191){
             const char *table="AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
             s+=table[*p++-128];

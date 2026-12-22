@@ -137,6 +137,10 @@ void locationTest(){
         HIT(35,21,S::Airports);HIT(60+120*(i%2),80+68*(i/2),S::Radar);
         assert(config.selected==i);
     }
+    HIT(29,20,S::Airports);
+    HIT(127,21,S::Airports);assert(presetPage==1);
+    HIT(60,79,S::Airports); // empty slot is only selectable during save
+    HIT(126,21,S::Airports);HIT(186,19,S::Radar);
     edit();
     auto initial=draft;
     HIT(25,21,S::Location); // title
@@ -195,8 +199,12 @@ void locationTest(){
     }
     HIT(200,20,S::Location);
     HIT(180,290,S::Slots);HIT(60,80,S::Confirm);HIT(180,281,S::Radar);
-    assert(config.selected==0&&view.lat==initial.lat&&prefs.isKey("labels"));
+    assert(config.selected==0&&view.lat==initial.lat&&prefs.isKey("labels2"));
     assert(pairs==updates::pairs&&saves==updates::saves&&requests==updates::requests);
+    edit();HIT(178,281,S::Slots);HIT(126,20,S::Slots);
+    HIT(183,218,S::Confirm);assert(slot==11);
+    HIT(178,280,S::Radar);assert(config.selected==11);
+    HIT(33,22,S::Airports);HIT(131,20,S::Airports);HIT(53,78,S::Radar);
     auto same=[](const updates::Config &a,const updates::Config &b){
         return !strcmp(a.source,b.source)&&!strcmp(a.address,b.address)&&
                a.minutes==b.minutes&&a.automatic==b.automatic;
@@ -213,9 +221,61 @@ void tabsTest(){
     result(traffic);
     auto *weather=new feeds::Result{};
     weather->layer=feeds::Layer::Reports;weather->revision=reportRevision;
+    weather->report[0]="OBS 01 12:00 UTC";
+    weather->report[4]="MVFR";
     result(weather);
-    HIT(110,130,S::Radar);assert(selected==1);
-    HIT(90,240,S::Radar);assert(selected==0);
+    for(auto category:{"VFR","MVFR","IFR","LIFR"}){
+        cache[1]->report[4]=category;
+        assert(!strcmp(flightCategory(),category));
+    }
+    cache[1]->report[0]="OLD 01 12:00 UTC";
+    assert(!strcmp(flightCategory(),"N/A"));
+    cache[1]->report[0]="OBS 01 12:00 UTC";
+    auto &plane=traffic->planes[1];
+    strcpy(plane.id,"TEST1");strcpy(plane.hex,"ABCDEF");
+    plane.lat=52;plane.lon=-3;
+    auto answer=[](bool ok){
+        auto *response=new feeds::Result{};
+        response->layer=feeds::Layer::Journey;response->revision=view.revision;
+        response->trip={{{53,-6},"EIDW","DUB","Dublin"},{{51,0},"EGLL","LHR","London"},ok};
+        result(response);
+    };
+    auto picture=[](unsigned version,bool ok){
+        auto *response=new feeds::Result{};
+        response->layer=feeds::Layer::Photo;response->revision=version;
+        response->photoReady=ok;response->photoW=200;response->photoH=122;
+        result(response);
+    };
+    HIT(110,130,S::Aircraft);assert(selected==1);
+    auto stale=view.revision;
+    HIT(90,240,S::Aircraft);HIT(193,21,S::Radar);
+    picture(stale,true);assert(!aircraft::photo&&!busy);EXPECT(S::Radar);
+    HIT(90,240,S::Aircraft);
+    answer(false);picture(view.revision,false);
+    HIT(100,233,S::Aircraft);assert(!aircraft::photo);
+    HIT(194,20,S::Radar);
+    testClock+=181000;
+    HIT(110,130,S::Aircraft);answer(true);
+    HIT(100,230,S::Route);
+    picture(view.revision,true);EXPECT(S::Route);
+    auto *tiles=new feeds::Result{};
+    tiles->revision=mapRevision;tiles->layer=feeds::Layer::RouteMap;
+    result(tiles);assert(aircraft::chart);
+    HIT(200,20,S::Aircraft);assert(aircraft::photo&&!aircraft::chart);
+    HIT(200,20,S::Radar);
+    HIT(110,130,S::Aircraft);assert(!aircraft::pending);
+    auto disconnect=[](){
+        WiFi.connected=false;updateNetwork();EXPECT(S::Joining);
+        updateNetwork();EXPECT(S::Radar);
+    };
+    disconnect();
+    HIT(90,240,S::Aircraft);HIT(100,230,S::Route);
+    auto revision=mapRevision;
+    disconnect();
+    tiles=new feeds::Result{};
+    tiles->revision=revision;tiles->layer=feeds::Layer::RouteMap;
+    result(tiles);assert(!aircraft::chart);
+    swipe(112,232,36,0);assert(selected==0);
     swipe(112,232,-36,0);assert(selected==1);
     swipe(112,232,36,0);assert(selected==0);
     swipe(112,232,0,-55);EXPECT(S::Weather);
@@ -236,17 +296,28 @@ void tabsTest(){
     finger(2,60,120,200,120);finger(2,90,120,160,120);finger(0);
     assert(view.zoom==zoom);
     bool rain=config.rain;
-    HIT(198,24,S::Radar);assert(config.rain!=rain);
+    HIT(198,24,S::Radar);assert(config.rain!=rain&&!flightCategory()[0]);
     HIT(40,290,S::Radar);HIT(120,290,S::Weather);HIT(40,290,S::Radar);
     HIT(200,290,S::Settings);HIT(200,290,S::Settings);
     HIT(115,150,S::Settings);assert(config.units==1);
-    HIT(115,195,S::Settings);assert(light);
+    HIT(115,174,S::Settings);assert(light);
     swipe(176,20,-72,0);EXPECT(S::Settings);
     HIT(40,290,S::Radar);
 }
 void displayTest(){
     HIT(200,290,S::Settings);
-    HIT(125,240,S::Panel);
+    HIT(104,249,S::Providers);
+    HIT(85,65,S::ProviderEdit);
+    HIT(100,67,S::ProviderEdit);assert(providers::rule(providers::Traffic).first==providers::Sky);
+    HIT(110,290,S::ProviderStatus);HIT(40,190,S::ProviderKey);
+    HIT(40,90,S::ProviderKey);HIT(190,20,S::ProviderStatus);assert(!sources::input[0]);
+    HIT(190,190,S::ProviderKey);HIT(190,295,S::ProviderStatus);
+    HIT(195,20,S::ProviderEdit);HIT(195,20,S::Providers);
+    HIT(170,295,S::Providers);HIT(80,125,S::ProviderEdit);
+    HIT(120,290,S::ProviderStatus);HIT(100,295,S::ProviderStatus);
+    assert(sources::source==providers::Stadia);
+    HIT(190,20,S::ProviderEdit);HIT(187,21,S::Providers);HIT(187,21,S::Settings);
+    HIT(125,211,S::Panel);
     HIT(79,156,S::Panel);assert(!inverted);
     HIT(120,205,S::Panel);assert(rotated);
     HIT(120,251,S::Calibration);HIT(43,225,S::Panel);
@@ -351,12 +422,20 @@ void disconnectTest(){
     HIT(200,290,S::Settings);dropConnection();
     HIT(200,290,S::Settings);HIT(110,104,S::Online);dropConnection();
     HIT(200,290,S::Settings);HIT(110,104,S::Online);HIT(115,291,S::Forget);dropConnection();
-    HIT(200,290,S::Settings);HIT(103,242,S::Panel);dropConnection();
-    HIT(200,290,S::Settings);HIT(103,242,S::Panel);HIT(115,252,S::Calibration);dropConnection();
+    HIT(200,290,S::Settings);HIT(103,211,S::Panel);dropConnection();
+    HIT(200,290,S::Settings);HIT(103,211,S::Panel);HIT(115,252,S::Calibration);dropConnection();
     for(int depth=0;depth<3;depth++){
         HIT(200,290,S::Settings);HIT(175,20,S::Updates);
         if(depth)HIT(55,280,S::UpdateSettings);
         if(depth==2)HIT(115,125,S::UpdateEntry);
+        dropConnection();
+    }
+    for(int depth=0;depth<4;depth++){
+        HIT(200,290,S::Settings);HIT(99,248,S::Providers);
+        HIT(170,295,S::Providers);
+        if(depth>0)HIT(70,124,S::ProviderEdit);
+        if(depth>1)HIT(110,290,S::ProviderStatus);
+        if(depth>2)HIT(100,193,S::ProviderKey);
         dropConnection();
     }
     HIT(27,20,S::Airports);dropConnection();
@@ -373,6 +452,22 @@ void disconnectTest(){
 }
 int main(){
     graphTest();
+    route::Journey pacific={{{37,179},"TEST","AAA","A"},{{37,-179},"DEMO","BBB","B"},true};
+    assert(route::plausible(pacific,{37,180}));
+    assert(!route::plausible(pacific,{12,5}));
+    route::Overview test;test.fit(pacific,{37.1,180});
+    assert(test.zoom>=6&&abs(test.aircraft.x-120)<=1);
+    for(auto at:test.points)assert(at.x>=0&&at.x<240&&at.y>=radar::top&&at.y<radar::mapEnd);
+    route::Journey vertical={{{50,9},"TEST","AAA","A"},{{42,12},"DEMO","BBB","B"},true};
+    for(int step=0;step<=32;step++){
+        test.fit(vertical,{50-step*.25,9+step*3./32});
+        auto start=test.label(0),end=test.label(1,&start);
+        for(auto box:{start,end}){
+            assert(box.x>=0&&box.x+48<=240&&box.y>=radar::top&&box.y+20<=radar::mapEnd);
+            assert(abs(test.aircraft.x-box.x-24)>=38||abs(test.aircraft.y-box.y-10)>=24);
+        }
+        assert(abs(start.x-end.x)>=48||abs(start.y-end.y)>=20);
+    }
     setup();EXPECT(S::Joining);loop();EXPECT(S::Radar);
     flow=Machine{};go(E::Scan);updateNetwork();
     HIT(100,77,S::Open);HIT(180,276,S::Joining);updateNetwork();EXPECT(S::Radar);
@@ -387,5 +482,6 @@ int main(){
     assert(expected==visited);
     printf("UI: %d taps, all %zu transitions exercised\n",touches,visited.size());
     releaseFrame(0);releaseFrame(1);
+    feeds::release(aircraft::photo);
     free(preview);free(surface.pixels);
 }

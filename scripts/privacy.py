@@ -10,7 +10,7 @@ FONT = "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
 FILES = re.compile(
     r"(?:\.github/workflows/release\.yml|\.githooks/pre-(?:commit|push)|\.gitignore|"
     r"AGENTS\.md|README\.md|Makefile|platformio\.ini|GigiRadar-Aero\.svg|"
-    r"fonts/Inter(?:-OFL\.txt|\.ttf)|lib/lodepng/lodepng\.(?:cpp|h)|"
+    r"fonts/Nunito-OFL\.txt|lib/stb/stb_image\.h|fonts/Inter(?:-OFL\.txt|\.ttf)|lib/lodepng/lodepng\.(?:cpp|h)|"
     r"(?:src|scripts|tests|simulator)/[A-Za-z0-9_-]+\.(?:cpp|h|sh|py|cjs|html))"
 )
 PATTERNS = {
@@ -91,6 +91,8 @@ def tree(rev):
         if name == "fonts/Inter.ttf":
             require(hashlib.sha256(blob).hexdigest() == FONT, "font provenance")
         else:
+            if name=="lib/stb/stb_image.h":
+                require(hashlib.sha256(blob).hexdigest()=="dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020", "JPEG decoder provenance")
             require(b"\x00" not in blob, "binary content")
             scan(blob, name)
 

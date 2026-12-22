@@ -10,8 +10,8 @@ import requests
 from PIL import Image
 
 POOL = ThreadPoolExecutor(max_workers=5)
-MAP_SIZE = (240, 164)
-TOP = 44
+MAP_SIZE = (240, 184)
+TOP = 40
 
 
 def project(lat, lon, zoom):
@@ -22,7 +22,7 @@ def project(lat, lon, zoom):
 
 def origin(center, zoom):
     x,y = project(*center, zoom)
-    return round(x)-120, round(y)-82
+    return round(x)-120, round(y)-MAP_SIZE[1]//2
 
 
 @lru_cache(maxsize=128)
@@ -50,7 +50,7 @@ def tiles(center, zoom, path=None):
     scale = 2**(zoom-z)
     x,y = origin(center,zoom)
     x0,y0 = x//scale, y//scale
-    x1,y1 = (x+239)//scale, (y+163)//scale
+    x1,y1 = (x+239)//scale, (y+MAP_SIZE[1]-1)//scale
     urls = []
     for tx in range(x0//256,x1//256+1):
         for ty in range(y0//256,y1//256+1):
@@ -68,7 +68,7 @@ def tiles(center, zoom, path=None):
         return out
     left,top = x/scale-x0,y/scale-y0
     return out.resize(MAP_SIZE,Image.Resampling.BILINEAR,
-                      box=(left,top,left+240/scale,top+164/scale))
+                      box=(left,top,left+240/scale,top+MAP_SIZE[1]/scale))
 
 
 @lru_cache(maxsize=2)
@@ -87,10 +87,12 @@ def background(center,zoom):
     # Same dark chart as radar::chart on the ESP32.
     def chart(c):
         r,g,b=c
-        shade=(255-((r+2*g+b)>>2))*52//255
+        shade=(255-((r+2*g+b)>>2))*59//255
         if b>r+22 and g>r+14 and b>=g: return (6,23,37)
-        if g>r+12 and g>b+8: return (16+shade//2,50+shade//2,49+shade//2)
-        return (20+shade,42+shade,54+shade)
+        if g>r+10 and g>b+7:
+            leaf=min(12,(g-r)//3)
+            return (17+shade//2,53+shade//2+leaf,52+shade//2+leaf//2)
+        return (22+shade,44+shade,56+shade)
     base.putdata([chart(c) for c in base.getdata()])
     return base
 

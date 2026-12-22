@@ -17,8 +17,13 @@ EMSCRIPTEN_KEEPALIVE void touch(int count,int x,int y,int u,int v){
 }
 EMSCRIPTEN_KEEPALIVE void zoomStep(int step){zoomMap(step);}
 EMSCRIPTEN_KEEPALIVE int keyInput(int c){
+    if(screen()==Screen::ProviderKey){sources::character(c);return 1;}
+    if(c==27&&(screen()==Screen::Providers||screen()==Screen::ProviderEdit||screen()==Screen::ProviderStatus)){
+        go(Event::Back);return 1;
+    }
     if(c>='a'&&c<='z')c=toupper(c);
-    if(screen()==Screen::Search)searchChar(c);
+    if((screen()==Screen::Aircraft||screen()==Screen::Route)&&c==27)go(Event::Back);
+    else if(screen()==Screen::Search)searchChar(c);
     else if(screen()==Screen::Coords)coordChar(c);
     else if(screen()==Screen::Station){
         if(c==13)keyTap(140,292);
@@ -50,8 +55,14 @@ EMSCRIPTEN_KEEPALIVE const char *screenName(){
     case Screen::Online: return "Wi-Fi";
     case Screen::Forget: return "Forget network";
     case Screen::Radar: return "Radar";
+    case Screen::Aircraft: return "Aircraft";
+    case Screen::Route: return "Route";
     case Screen::Weather: return "Weather";
     case Screen::Settings: return "Settings";
+    case Screen::Providers: return "Data Providers";
+    case Screen::ProviderEdit: return "Configure service";
+    case Screen::ProviderStatus: return "Provider status";
+    case Screen::ProviderKey: return "Provider credential";
     case Screen::Panel: return "Display";
     case Screen::Calibration: return "Touch calibration";
     case Screen::Updates: return "Updates";

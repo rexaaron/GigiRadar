@@ -2,6 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>GigiRadar · Display simulator</title>
 <style>
 @font-face{font-family:Inter;src:url('/Inter.ttf');font-weight:100 900;font-display:swap}
@@ -31,7 +32,12 @@ a{color:inherit}
 }
 </style>
 <header>
-<svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="#40ff9e" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="16" r="8"/><path d="M16 16L26 6"/><circle cx="11" cy="19" r="2" fill="#40ff9e"/></svg>
+<svg width="36" height="36" viewBox="-16 -16 32 32" fill="none" stroke="#40ff9e" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
+<defs><linearGradient id="sweep"><stop stop-color="#40ff9e" stop-opacity=".04"/><stop offset="1" stop-color="#40ff9e" stop-opacity=".45"/></linearGradient></defs>
+<path d="M0 0V-13.6A13.6 13.6 0 0 1 10.88 -8.16Z" fill="url(#sweep)" stroke="none"/>
+<path d="M13.1 -3.8A13.65 13.65 0 1 1 7.3 -11.54M7.5 -2.3A7.86 7.86 0 0 1 -3.8 6.85M-7.7 1.5A7.86 7.86 0 0 1 3.9 -6.82M0 0L11.2 -8.4"/>
+<g fill="#40ff9e" stroke="none"><circle r="2.3"/><circle cx="-6.5" cy="4.65" r="2.3"/></g>
+</svg>
 <strong>GigiRadar</strong><span>Display simulator</span><div id="state" role="status">Starting…</div>
 </header>
 <main>
@@ -42,12 +48,17 @@ a{color:inherit}
 </nav></section>
 <h2>Navigate</h2>
 <p>Tap the display to use the firmware. Drag the map to pan. Pinch or scroll to zoom.</p>
-<p>Tap the airport code to pick a preset or edit the map center.</p>
+<p>Tap a plane or the flight strip for its photo. Tap the airport pair for the estimated route.</p>
+<p>Tap the airport code to choose a location. Open Settings → Data Providers to check connections or configure keys.</p>
 <h2>Keyboard</h2>
 <p>Use ← and → to browse flights or reports. Press M for weather or radar.</p>
-<p>Type a location or station directly. Tab switches coordinate fields. Enter confirms and Esc goes back.</p>
+<p>Type a location or paste a key in its editor. Enter confirms and Esc goes back. Keys are saved in this browser profile.</p>
 <footer><p id="position"></p>
-Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a><br>RainViewer · ADSB.lol · NOAA</footer>
+Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a><br><a href="https://adsb.fi/">adsb.fi</a> · <a href="https://opensky-network.org/">OpenSky Network</a> · <a href="https://adsb.lol/">ADSB.lol</a><br>
+<a href="https://aviationweather.gov/">NOAA AWC</a> · <a href="https://open-meteo.com/">Open-Meteo</a> · <a href="https://www.rainviewer.com/">RainViewer</a><br>
+<a href="https://hexdb.io/">HexDB</a> · <a href="https://www.adsbdb.com/">ADSBdb</a> · <a href="https://www.planespotters.net/">Planespotters</a><br>
+<a href="https://www.geoapify.com/">Powered by Geoapify</a> · © <a href="https://www.thunderforest.com/">Thunderforest</a><br>
+© <a href="https://stadiamaps.com/">Stadia Maps</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a></footer>
 </aside>
 </main>
 <script>
@@ -106,6 +117,12 @@ canvas.onwheel=e=>{
   if(!ready||!e.deltaY)return;
   e.preventDefault();Module._zoomStep(e.deltaY<0?1:-1);
 };
+document.onpaste=e=>{
+  if(!ready||state.textContent!=='Provider credential')return;
+  e.preventDefault();
+  const value=e.clipboardData.getData('text').trim();
+  if(/^[!-~]{1,128}$/.test(value))for(const char of value)Module._keyInput(char.charCodeAt(0));
+};
 document.onkeydown=e=>{
   if(!ready||e.metaKey||e.ctrlKey||e.altKey||fingers.size)return;
   const keys={ArrowLeft:1,ArrowRight:2,Backspace:8,Delete:127,Tab:9,Enter:13,Escape:27};
@@ -118,6 +135,12 @@ for(const button of document.querySelectorAll('[data-size]')){
     for(const other of document.querySelectorAll('[data-size]'))other.setAttribute('aria-pressed',String(other===button));
   };
 }
+fetch('/local-airports').then(r=>r.ok?r.json():[]).catch(()=>[]).then(airports=>{
+  Module.localAirports=airports;
+  const script=document.createElement('script');
+  script.src='/firmware.js';
+  script.onerror=()=>{state.textContent='Build the browser firmware first'};
+  document.body.appendChild(script);
+});
 </script>
-<script src="/firmware.js" onerror="state.textContent='Build the browser firmware first'"></script>
 </html>

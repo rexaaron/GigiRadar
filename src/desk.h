@@ -1,10 +1,11 @@
 // Display state belongs to loop(). The feed task can only write returned buffers.
 struct Airport {double lat,lon;char code[5],station[5];};
-struct Config {
-    Airport airports[6];
+template<size_t N> struct DisplayConfig {
+    Airport airports[N];
     int selected,zoom,units;
     bool rain;
-} config={{{40.6413,-73.7781,"JFK","KJFK"},{52.31,4.7683,"AMS","EHAM"},
+};
+DisplayConfig<12> config={{{40.6413,-73.7781,"JFK","KJFK"},{52.31,4.7683,"AMS","EHAM"},
            {51.47,-.4543,"LHR","EGLL"},{41.4147,19.7206,"TIA","LATI"},
            {37.6213,-122.379,"SFO","KSFO"},{25.2532,55.3657,"DXB","OMDB"}},0,8,0,true};
 feeds::View view{};
@@ -18,7 +19,8 @@ uint32_t received[2]={},lastAnimation=0;
 int selected=0,reportPage=0,pageCount=1,slot;
 bool busy=false,initialized=false,dragging=false;
 String stationEdit;
-char locationNames[6][26]={};
+char locationNames[12][26]={};
+int presetPage=0;
 bool temporary=false;
 String currentLabel;
 void showResults();
@@ -33,7 +35,44 @@ int resultPage=0;
 uint16_t *preview=nullptr;
 bool panPending=false;
 
-void saveConfig(){if(storage)prefs.putBytes("display",&config,sizeof config);}
+void saveConfig(){if(storage)prefs.putBytes("display2",&config,sizeof config);}
+void loadPresets(){
+    if(!storage)return;
+    DisplayConfig<6> previous{};
+    bool restored=false;
+    // Leave the previous layout available for an OTA rollback.
+    if(prefs.getBytesLength("display2")==sizeof config)
+        restored=prefs.getBytes("display2",&config,sizeof config)==sizeof config;
+    if(!restored&&prefs.getBytesLength("display")==sizeof previous&&
+       prefs.getBytes("display",&previous,sizeof previous)==sizeof previous){
+        std::copy_n(previous.airports,6,config.airports);
+        config.selected=previous.selected;config.zoom=previous.zoom;
+        config.units=previous.units;config.rain=previous.rain;
+        restored=true;
+    }
+    if(prefs.getBytesLength("labels2")==sizeof locationNames)
+        prefs.getBytes("labels2",locationNames,sizeof locationNames);
+    else if(prefs.getBytesLength("labels")==sizeof locationNames/2)
+        prefs.getBytes("labels",locationNames,sizeof locationNames/2);
+#ifdef __EMSCRIPTEN__
+    // Optional simulator-only presets are imported once into empty slots.
+    // These local preferences never become part of the compiled image.
+    bool added=false;
+    for(int i=6;i<12;i++){
+        auto &a=config.airports[i];
+        if(!a.station[0]&&readLocalAirport(i-6,locationNames[i],a.station,&a.lat,&a.lon)){
+            strcpy(a.code,a.station);added=true;
+        }
+    }
+    if(added){
+        if(!restored&&config.airports[6].station[0])config.selected=6;
+        prefs.putBytes("labels2",locationNames,sizeof locationNames);
+        saveConfig();
+    }
+#endif
+    if(config.selected<0||config.selected>=12||!config.airports[config.selected].station[0])config.selected=0;
+    presetPage=config.selected/6;
+}
 void centerAirport(){
     const auto &a=config.airports[config.selected];
     temporary=false;currentLabel=locationNames[config.selected];
@@ -46,13 +85,13 @@ void releaseFrame(int tab){
     if(!tab&&busy&&!searching){view.revision++;busy=false;}
     if(tab){reportPage=0;reportRevision++;fetchingWeather=false;}
     else{
-        selected=0;
+        selected=0;tracks::moving=0;
         feeds::release(background);
         mapRevision++;mapping=false;sceneChanged=millis();
     }
 }
 void loading(){
-    ui.box(0,0,240,266,navy);
+    ui.box(0,0,240,radar::navY,navy);
     ui.airportTitle(view.weather?view.station:view.code);
     ui.text(150,16,"SYNCING",radar::green,3);
     for(int r:{17,32,47})ui.circle(120,116,r,radar::line);
@@ -68,23 +107,34 @@ void loading(){
     ui.centered(120,222,time(nullptr)<1700000000?"Synchronizing clock":"Receiving live data",muted);
     ui.nav(view.weather?1:0);
 }
+const char *flightCategory(){
+    if(!config.rain)return "";
+    if(!cache[1])return "WX ...";
+    const auto &lines=cache[1]->report;
+    if(lines[0].rfind("OBS ",0)!=0)return "N/A";
+    const auto &cat=lines[4];
+    if(cat=="VFR"||cat=="MVFR"||cat=="IFR"||cat=="LIFR")return cat.c_str();
+    return "N/A";
+}
 void displayFrame(){
     auto front=cache[view.weather];
     if(!front&&(view.weather||(!background&&!panPending))){
         loading();
         if(!view.weather){
-            ui.header(view.code,config.rain?"...":"OFF",view.zoom);
-            ui.box(0,44,240,26,navy);
+            ui.box(0,0,240,radar::top,navy);
+            ui.header(view.code,flightCategory(),view.zoom);
+            ui.box(0,radar::top,240,26,navy);
         }
     }else if(view.weather){
         pageCount=ui.reports(view.station,reportPage,front->report);
         reportPage=std::min(reportPage,pageCount-1);
     }else{
-        if(background||panPending)memcpy(surface.pixels+44*240,background?background->map:preview,240*164*2);
-        else ui.box(0,44,240,164,radar::panel);
+        if(background||panPending)memcpy(surface.pixels+radar::top*240,background?background->map:preview,radar::mapPixels*2);
+        else ui.box(0,radar::top,240,radar::mapH,radar::panel);
+        if(front&&front->count&&front->live)tracks::draw(ui,front->planes[selected].hex,{view.lat,view.lon},view.zoom);
         ui.draw(view.code,front?front->planes:nullptr,front?front->count:0,selected,front&&front->live,
-            background?background->wx:config.rain?"...":"OFF",background&&background->mapped,
-            view.zoom,mapping||!background,!front,refresh.limited(millis()));
+            flightCategory(),background&&background->mapped,
+            view.zoom,mapping||!background,!front,refresh.limited(millis()),background?background->mapCredit:"");
     }
     flushDisplay();
 }
@@ -96,19 +146,19 @@ void requestFrame(){
     view.rain=config.rain;view.units=config.units;view.light=light;
     // Coalesce successive zoom steps. The shifted preview stays on screen.
     if(!view.weather&&sceneChanged&&now-sceneChanged<125)return;
-    const bool needMap=!background||now-mapReceived>=(!background->mapped?30000u:config.rain?180000u:604800000u);
+    const bool needMap=!background||now-mapReceived>=(!background->mapped?30000u:config.rain?providers::interval(providers::Radar):providers::interval(providers::Maps));
     if(!view.weather&&!mapping&&needMap){
         feeds::View job=view;
         job.requested=now;job.revision=++mapRevision;
         mapping=true;xQueueOverwrite(feeds::mapRequests,&job);
     }
-    if(!fetchingWeather&&(!cache[1]||now-received[1]>=(cache[1]->report[0]=="OFFLINE"?60000u:180000u))){
+    if(!fetchingWeather&&(!cache[1]||now-received[1]>=(cache[1]->reportWait?cache[1]->reportWait:180000u))){
         feeds::View job=view;
         job.requested=now;job.revision=++reportRevision;
         fetchingWeather=true;xQueueOverwrite(feeds::reportRequests,&job);
     }
     if(busy||searching)return;
-    if(!refresh.due(now,received[0],!view.weather,cache[0]!=nullptr))return;
+    if(!refresh.due(now,received[0],!view.weather,cache[0]!=nullptr,providers::interval(providers::Traffic),providers::settings.idle*1000u))return;
     refresh.holdMs=0;
     view.revision++;busy=true;
     feeds::View job=view;
@@ -122,20 +172,18 @@ void refreshMap(bool pan=false){
 }
 void startDesk(){
     if(!initialized){
-        if(storage&&prefs.isKey("display")&&prefs.getBytesLength("display")==sizeof config)
-            prefs.getBytes("display",&config,sizeof config);
-        if(storage&&prefs.isKey("labels")&&prefs.getBytesLength("labels")==sizeof locationNames)
-            prefs.getBytes("labels",locationNames,sizeof locationNames);
+        loadPresets();
 #ifndef GIGI_SIMULATOR
         if(storage&&prefs.isKey("osmhost"))feeds::searchHost=prefs.getString("osmhost","nominatim.openstreetmap.org");
 #endif
         if(!feeds::begin()){ui.centered(120,179,"Memory unavailable",radar::amber,2);flushDisplay();return;}
-        preview=(uint16_t*)ps_malloc(240*164*2);
+        preview=(uint16_t*)ps_malloc(radar::mapPixels*2);
         initialized=true;centerAirport();refresh.interact(millis());
     }
     configTime(0,0,"pool.ntp.org","time.google.com","time.cloudflare.com");
     requestFrame();displayFrame();
 }
+#include "aircraft.h"
 void updateDesk(){
     if(!initialized)return;
     feeds::Result *f;
@@ -146,7 +194,10 @@ void updateDesk(){
             refresh.backoff(millis(),f->retrySeconds);
             Serial.printf("Traffic paused %lu seconds\n",refresh.holdMs/1000);
         }
-        if(f->layer==feeds::Layer::Map){
+        if(f->layer==feeds::Layer::RouteMap){
+            if(f->revision!=mapRevision||screen()!=Screen::Route){feeds::release(f);continue;}
+            feeds::release(aircraft::chart);aircraft::chart=f;aircraft::drawRoute();
+        }else if(f->layer==feeds::Layer::Map){
             if(f->revision!=mapRevision){feeds::release(f);continue;}
             if(background&&background->mapped&&(!f->complete||!f->mapped)){
                 if(f->complete){mapping=false;mapReceived=millis();}
@@ -159,6 +210,8 @@ void updateDesk(){
             redraw|=!view.weather;
         }else if(f->revision!=((f->layer==feeds::Layer::Metar||f->layer==feeds::Layer::Reports)?
                 reportRevision:view.revision))feeds::release(f);
+        else if(f->layer==feeds::Layer::Follow)aircraft::fix(f);
+        else if(f->layer==feeds::Layer::Photo||f->layer==feeds::Layer::Journey)aircraft::received(f);
         else if(f->layer==feeds::Layer::Search){
             busy=false;searching=false;matches=f->matches;
             feeds::release(f);
@@ -166,21 +219,26 @@ void updateDesk(){
         }else if(f->layer==feeds::Layer::Traffic){
             busy=false;received[0]=f->fetched?f->fetched:millis();
             auto old=cache[0];
-            String prior=old&&old->count?old->planes[selected].id:"";
+            String prior;
+            if(old&&old->count){
+                auto &p=old->planes[selected];
+                prior=*p.hex?p.hex:p.id;
+            }
             selected=0;
             if(!f->live&&!f->count&&old&&old->count&&millis()-old->requested<60000){
                 old->live=false;feeds::release(f);f=old;
             }else{
+                tracks::accept(*f,old,providers::interval(providers::Traffic));
                 feeds::release(cache[0]);cache[0]=f;
             }
-            for(int i=0;i<f->count;i++)if(prior==f->planes[i].id)selected=i;
+            for(int i=0;i<f->count;i++)if(prior==(*f->planes[i].hex?f->planes[i].hex:f->planes[i].id))selected=i;
             Serial.printf("ADS-B %d live %d | %lu ms\n",f->count,f->live,elapsed);
             redraw|=!view.weather;
         }else{
             fetchingWeather=f->layer==feeds::Layer::Metar;
             auto old=cache[1];
-            if(old&&old->report[2]!="OFFLINE"&&old->report[2]!="SYNCING"&&(fetchingWeather||f->report[2]=="OFFLINE")){
-                f->report[2]=fetchingWeather?old->report[2]:"CACHED";f->report[3]=old->report[3];
+            if(old&&old->report[2]!="OFFLINE"&&old->report[2]!="SYNCING"&&(f->report[2]=="SYNCING"||f->report[2]=="OFFLINE")){
+                f->report[2]=f->report[2]=="SYNCING"?old->report[2]:"CACHED";f->report[3]=old->report[3];
             }
             if(old&&old->report[0]!="OFFLINE"&&f->report[0]=="OFFLINE"){
                 for(int i=0;i<12;i++)if(i<2||i>3)f->report[i]=old->report[i];
@@ -189,21 +247,26 @@ void updateDesk(){
             feeds::release(cache[1]);cache[1]=f;
             received[1]=f->fetched?f->fetched:millis();
             Serial.printf("Weather %s | %s | %s | %lu ms\n",view.station,f->report[0].c_str(),f->report[2].c_str(),elapsed);
-            redraw|=view.weather;
+            redraw|=view.weather||config.rain;
         }
     }
+    if(screen()==Screen::Aircraft||screen()==Screen::Route)return aircraft::follow();
     if(screen()!=Screen::Radar&&screen()!=Screen::Weather)return;
     if(cache[0]&&cache[0]->live&&millis()-received[0]>=45000){
         cache[0]->live=false;redraw|=!view.weather;
     }
     requestFrame();
+    static uint32_t lastMove=0;
+    if(!view.weather&&cache[0]&&cache[0]->live&&!dragging&&millis()-lastMove>=100){
+        lastMove=millis();redraw|=tracks::advance(*cache[0]);
+    }
     if(redraw&&!dragging)displayFrame();
     if(!cache[view.weather]&&(view.weather||!background)&&millis()-lastAnimation>=64){
         lastAnimation=millis();
         if(panPending&&!view.weather){
-            ui.box(0,208,240,2,navy);
-            ui.box((millis()/6)%205,208,35,2,mint);
-            lcd.pushImage(0,208,240,2,surface.pixels+208*240);
+            ui.box(0,radar::mapEnd-2,240,2,navy);
+            ui.box((millis()/6)%205,radar::mapEnd-2,35,2,mint);
+            lcd.pushImage(0,radar::mapEnd-2,240,2,surface.pixels+(radar::mapEnd-2)*240);
             return;
         }
         loading();
@@ -268,16 +331,17 @@ void settings(){
     ui.nav(2);
     const char *names[]={"Aviation","Metric","US"};
     auto row=[](int y,const char *label,const char *value){
-        ui.pill(6,y+2,228,41,9,radar::panel);
-        ui.text(16,y+17,label,radar::ink,3);
-        ui.text(210-ui.widthOf(value,3),y+17,value,mint,3);
-        ui.caret(220,y+22,muted,false);
+        ui.glass(6,y+1,228,36,13,radar::panel);
+        ui.text(16,y+13,label,radar::ink,3);
+        ui.text(210-ui.widthOf(value,3),y+13,value,mint,3);
+        ui.caret(220,y+19,muted,false);
     };
     row(40,"Locations",view.station);
-    row(85,"Wi-Fi",WiFi.status()==WL_CONNECTED?"Online":"Offline");
-    row(130,"WX units",names[config.units]);
-    row(175,"Theme",light?"Light":"Dark");
-    row(220,"Display","Panel");
+    row(78,"Wi-Fi",WiFi.status()==WL_CONNECTED?"Online":"Offline");
+    row(116,"WX units",names[config.units]);
+    row(154,"Theme",light?"Light":"Dark");
+    row(192,"Display","Panel");
+    row(230,"Data Providers","");
     flushDisplay();
 }
 #include "touch_screen.h"
@@ -295,23 +359,31 @@ void panelCheck(){
     ui.button(5,138,230,46,"Invert colors");
     ui.button(5,184,230,46,"Rotate 180 degrees");
     ui.button(5,230,230,46,"Calibrate touch");
-    ui.centered(120,288,"(c) OpenStreetMap contributors",muted);
-    ui.centered(120,305,"RainViewer / ADSB.lol / NOAA",muted);
+    ui.centered(120,288,background?background->mapCredit:"(c) OpenStreetMap contributors",muted);
+    String sources=String("RainViewer / ")+(cache[0]?cache[0]->trafficSource:"adsb.fi")+" / NOAA";
+    ui.centered(120,305,sources.c_str(),muted);
     flushDisplay();
 }
 void airports(){
     bool saving=screen()==Screen::Slots;
     beginScreen();
-    ui.text(10,14,saving?"Choose slot":"Locations",radar::ink,4);
-    ui.button(164,0,76,45,"Back");
-    for(int i=0;i<6;i++){
+    ui.text(8,15,saving?"Save to":"Locations",radar::ink,2);
+    ui.button(96,0,66,45,presetPage?"2 / 2":"1 / 2");
+    ui.button(162,0,78,45,"Back");
+    for(int j=0;j<6;j++){
+        int i=presetPage*6+j;
         auto &a=config.airports[i];
-        int x=i%2*116+4,y=49+i/2*68;
+        int x=j%2*116+4,y=49+j/2*68;
         bool active=i==config.selected&&!temporary;
-        ui.pill(x+3,y+3,110,62,11,active?radar::tint:radar::panel);
-        ui.centered(x+58,y+22,locationNames[i][0]?fit(locationNames[i],99,3).c_str():a.station,active?mint:radar::ink,2,100);
+        ui.glass(x+3,y+3,110,62,16,active?radar::tint:radar::panel);
+        if(!a.station[0]){
+            ui.centered(x+58,y+34,saving?"New preset":"Empty",muted,3);continue;
+        }
+        ui.airportCode(x+58,y+22,a.station,false);
+        if(active)ui.circle(x+16,y+17,3,mint,true);
         char coords[36];snprintf(coords,sizeof coords,"%.2f  %.2f",a.lat,a.lon);
-        ui.centered(x+58,y+45,coords,muted,1,108);
+        if(locationNames[i][0])ui.centered(x+58,y+45,fit(locationNames[i],99,3).c_str(),radar::ink,3,103);
+        else ui.centered(x+58,y+45,coords,muted,1,108);
     }
     if(saving)ui.centered(120,285,"Select a preset to replace",mint,3);
     else ui.button(4,263,232,53,"Search or edit location",true);
@@ -342,9 +414,9 @@ void zoomMap(int step){
     bool pending=background&&preview;
     if(pending){
         float factor=ldexpf(1,view.zoom-z);
-        for(int y=0;y<164;y++)for(int x=0;x<240;x++){
-            int u=120+int((x-120)*factor),w=82+int((y-82)*factor);
-            preview[y*240+x]=u>=0&&u<240&&w>=0&&w<164?background->map[w*240+u]:radar::panel;
+        for(int y=0;y<radar::mapH;y++)for(int x=0;x<240;x++){
+            int u=120+int((x-120)*factor),w=radar::mapH/2+int((y-radar::mapH/2)*factor);
+            preview[y*240+x]=u>=0&&u<240&&w>=0&&w<radar::mapH?background->map[w*240+u]:radar::panel;
         }
     }
     config.zoom=view.zoom=z;saveConfig();refreshMap(pending);
@@ -362,50 +434,55 @@ void deskTap(int x,int y){
         panelCheck();return;
     }
     if(screen()==Screen::Airports||screen()==Screen::Slots){
-        if(y<49){if(x>=164&&y<45)go(Event::Back);return;}
+        if(y<49){
+            if(x>=162&&y<45)go(Event::Back);
+            else if(x>=96&&y<45){presetPage=1-presetPage;airports();}
+            return;
+        }
         if(y>=253){
             if(screen()==Screen::Airports&&y>=263)go(Event::EditLocation);
             return;
         }
-        slot=(y-49)/68*2+x/120;
+        slot=presetPage*6+(y-49)/68*2+x/120;
         if(screen()==Screen::Slots)go(Event::PickSlot);
-        else selectSlot();
+        else if(config.airports[slot].station[0])selectSlot();
         return;
     }
-    if(y>=266){tabTap(x);return;}
+    if(y>=radar::navY){tabTap(x);return;}
     if(screen()==Screen::Settings){
         if(y<40){
             if(x>=133)go(Event::Updates);
             return;
         }
-        if(y<85)go(Event::Locations);
-        else if(y<130)go(Event::Wifi);
-        else if(y<175){
+        if(y<78)go(Event::Locations);
+        else if(y<116)go(Event::Wifi);
+        else if(y<154){
             config.units=(config.units+1)%3;releaseFrame(1);
             if(view.weather)requestFrame();
             saveConfig();settings();
-        }else if(y<220){
+        }else if(y<192){
             light=!light;radar::theme(light);
             if(storage)prefs.putUChar("theme",light);
             releaseFrame(0);panPending=false;
             if(!view.weather)requestFrame();
             settings();
-        }else go(Event::Display);
+        }else if(y<230)go(Event::Display);
+        else if(y<269)go(Event::Providers);
         return;
     }
-    if(y<44&&x<76){go(Event::Locations);return;}
+    if(y<radar::top&&x<76){go(Event::Locations);return;}
     auto front=cache[view.weather];
     if(view.weather){
         if(y>=221&&front){reportPage=(reportPage+1)%pageCount;displayFrame();}
         return;
     }
-    if(y<44){
+    if(y<radar::top){
         if(x<160)zoomMap(x<118?-1:1);
         else{config.rain=!config.rain;saveConfig();refreshMap();}
         return;
     }
     if(!front||!front->count)return;
-    if(y>=208)selected=(selected+1)%front->count;
+    if(y>=radar::mapEnd){go(Event::Aircraft);return;}
     else{
         int near=20*20;
         for(int i=0;i<front->count;i++){
@@ -413,30 +490,31 @@ void deskTap(int x,int y){
             int dist=sq(x-p.x)+sq(y-p.y);
             if(dist<near){near=dist;selected=i;}
         }
+        if(near<14*14){go(Event::Aircraft);return;}
     }
     displayFrame();
 }
 void previewPan(int dx,int dy){
     if(!preview||!background)return;
     dragging=true;
-    std::fill_n(preview,240*164,navy);
+    std::fill_n(preview,radar::mapPixels,navy);
     int w=240-abs(dx);
-    for(int row=std::max(0,dy);row<std::min(164,164+dy);row++){
-        memcpy(preview+240*row+std::max(0,dx),surface.pixels+(44+row-dy)*240+std::max(0,-dx),2*w);
+    for(int row=std::max(0,dy);row<std::min(radar::mapH,radar::mapH+dy);row++){
+        memcpy(preview+240*row+std::max(0,dx),surface.pixels+(radar::top+row-dy)*240+std::max(0,-dx),2*w);
     }
-    lcd.pushImage(0,44,240,164,preview);
+    lcd.pushImage(0,radar::top,240,radar::mapH,preview);
 }
 void gesture(int x,int y,int dx,int dy){
     if(abs(dx)<10&&abs(dy)<10){deskTap(x,y);return;}
-    if(!view.weather&&y>=44&&y<208){
+    if(!view.weather&&y>=radar::top&&y<radar::mapEnd){
         double w=256<<view.zoom;
         view.lon=fmod(view.lon+540-dx*360/w,360)-180;
         view.lat=constrain(atan(sinh(asinh(tan(view.lat*DEG_TO_RAD))+dy*2*PI/w))*RAD_TO_DEG,-85.,85.);
         bool pan=preview&&background&&abs(dx)<210&&abs(dy)<140;
         if(pan){
             // Preview the shifted geography alone until traffic for the new center arrives.
-            std::fill_n(preview,240*164,navy);
-            for(int j=std::max(0,dy);j<std::min(164,164+dy);j++)
+            std::fill_n(preview,radar::mapPixels,navy);
+            for(int j=std::max(0,dy);j<std::min(radar::mapH,radar::mapH+dy);j++)
                 memcpy(preview+j*240+std::max(0,dx),background->map+(j-dy)*240+std::max(0,-dx),2*(240-abs(dx)));
         }
         refreshMap(pan);return;

@@ -4,18 +4,41 @@ ESP32-S3 desk flight tracker firmware. The ESP32-S3 fetches traffic, map tiles, 
 
 ## On the board
 
-- The bottom tabs open **Radar**, **Weather** and **Settings**. Tap Radar again to recenter. Drag the map to pan, pinch to zoom, or tap − and + above the map for levels 7 through 14. The display remembers the zoom level. Tap **Settings → Theme** to switch between dark and light mode. Tap WX at the top right to toggle precipitation.
-- Tap an aircraft to select it. Tap the flight strip to advance or swipe it sideways for previous and next. The selected plane is green. Amber marks airliners, cyan marks general aviation, and violet marks helicopters.
+- The bottom tabs open **Radar**, **Weather** and **Settings**. Tap Radar again to recenter. Drag the map to pan, pinch to zoom, or tap − and + above the map for levels 7 through 14. The display remembers the zoom level. Tap **Settings → Theme** to switch between dark and light mode. Tap the top-right button to toggle precipitation. When disabled it reads **WX**. When enabled it shows the selected station’s [METAR flight category](https://aviationweather.gov/impactboard/help.html). Green indicates VFR, blue MVFR, red IFR and magenta LIFR. **N/A** means the observation or category is missing, old or unavailable. The category describes the station, independent of rain on the map.
+- Tap an aircraft or the flight strip to see a photo, flight details and the estimated airport pair. Tap the pair for a map of the estimated direct route and last observed ADS-B position. Back returns to details, then to the radar. Swipe the flight strip horizontally to change aircraft. The selected plane is green. Amber marks airliners, cyan marks general aviation, and violet marks helicopters.
 - Open Weather or swipe up from flight details for a decoded METAR. Tap the report bar or swipe horizontally for raw METAR and TAF pages. Tap Weather again for the summary, or swipe down for Radar.
-- Tap the airport code or **Settings → Locations** to pick one of six presets. **Search or edit location** starts from the current map center. Choose **Find city**, **Find airport** or **Edit coordinates**. The keypad accepts signed decimal degrees. Latitude is limited to ±85° for Web Mercator and longitude to ±180°.
+- Tap the airport code or **Settings → Locations** to pick a preset. Tap the page counter to switch between two pages of six slots. **Search or edit location** starts from the current map center. Choose **Find city**, **Find airport** or **Edit coordinates**. The keypad accepts signed decimal degrees. Latitude is limited to ±85° for Web Mercator and longitude to ±180°.
 - Airport results with an ICAO tag update the weather station. Cities, coordinate edits and results without an ICAO tag retain the previous station. Tap **Weather station** to change the four-letter identifier. **Preview** moves the map temporarily. **Save preset** lets you choose and confirm a replacement slot. Tap Radar again to return to the selected saved location.
 - **Settings → Display** shows red, green, blue and white swatches on a dark background. Use **Invert colors** if the image looks like a negative. **Rotate 180 degrees** flips both the panel and touch coordinates. Both preferences are saved. The default is portrait rotation 0 with ILI9341 inversion enabled for the IPS panel.
-- Internet access and a synchronized clock are needed for HTTPS. Data comes from OpenStreetMap contributors, ADSB.lol, RainViewer and NOAA AWC. Map and traffic requests disclose the displayed area to providers. Use for desk viewing only.
-- The board draws the largest visible map areas first. It caches 12 decoded tiles in PSRAM and up to 24 viewed OpenStreetMap tiles in LittleFS for seven days. It only initializes an erased data partition. For more information see the [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/). The separate map, aircraft and report workers share a two-connection TLS budget. METAR and TAF are fetched for the selected station while radar is open and cached for three minutes. Its aircraft classification and weather summaries are simplified. Refresh TLS roots using `.venv/bin/python scripts/roots.py` with an up-to-date certifi store when rebuilding. PNG decoding uses LodePNG in lib/lodepng, with its license in the source files.
+- The device needs HTTPS and a synchronized clock. Traffic, map and weather queries disclose the requested area or station to third parties. Use this personal display for desk viewing only. Observations, forecasts, radar coverage, identification and routes may be incomplete or delayed.
 
-### Traffic refresh
+### Data providers
 
-The display fetches current ADS-B positions on entry and every 15 seconds for the first minute after interaction. An unattended radar refreshes every 210 seconds. Cached positions are labeled after 45 seconds. Touch the screen to return to active refresh. The board reprojects recent aircraft locally when zooming inside the last query. The [ADSB.lol API](https://www.adsb.lol/docs/open-data/api) limits requests across a shared IP address. Frequent interaction can still reach the limit. The firmware observes server backoff and displays a paused state.
+Open **Settings → Data Providers**. The first page covers traffic and weather. The second covers precipitation, tiles, routes and aircraft. Tap a service to cycle its primary, secondary, automatic failover and timing options. Changes save locally. With failover enabled, other compatible sources follow the selected pair. A service with only one supported feed has its source controls disabled.
+
+| Service | Default sources | Default behavior |
+| --- | --- | --- |
+| Traffic | [adsb.fi](https://adsb.fi/) → [OpenSky Network](https://opensky-network.org/) → [ADSB.lol](https://www.adsb.lol/docs/open-data/api) | 5 seconds on Radar and while following a plane, 15 seconds after a minute without input. The [adsb.fi limit](https://github.com/adsbfi/opendata) is one request per second. |
+| METAR and TAF | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) | Separate 3 and 15 minute timers. Only fresh METARs supply VFR, MVFR, IFR and LIFR. |
+| Local weather | [Open-Meteo](https://open-meteo.com/) | Temperature, humidity, precipitation and clouds for the map center every 15 minutes. Swipe to the last Weather page. |
+| Weather radar | [RainViewer](https://www.rainviewer.com/api/weather-maps-api.html) | Transparent radar overlay every 10 minutes when enabled. |
+| Maps | [Powered by Geoapify](https://www.geoapify.com/map-tiles/), © [Stadia Maps](https://stadiamaps.com/) and © [OpenMapTiles](https://openmaptiles.org/), © [Thunderforest](https://www.thunderforest.com/) Outdoors, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | On-demand 256 × 256 PNGs. Providers without required keys are skipped. The default chain ends with the public OSM service. |
+| Routes | [HexDB](https://hexdb.io/) → [ADSBdb](https://www.adsbdb.com/) → [VRS standing data](https://github.com/vradarserver/standing-data) | On selection by callsign. |
+| Aircraft | [HexDB](https://hexdb.io/) → [ADSBdb](https://www.adsbdb.com/) | On selection by Mode-S address. Photo credits appear with the image when available. |
+
+**Status & API keys** shows the last HTTP outcome and latency, any retry wait and estimated daily and monthly usage. **Next provider** cycles through the compatible sources, including providers outside the selected pair. Keys are local to the current browser profile or device. The touchscreen accepts up to 128 printable, non-space ASCII characters per field. Paste directly in the browser credential editor. Saving a blank entry removes that field. Local storage and device preferences are unencrypted. Keep credentials, browser profiles, screenshots and logs out of Git.
+
+Use **Client ID** and **Secret** for OpenSky OAuth. The [OpenSky credit schedule](https://openskynetwork.github.io/opensky-api/rest.html) allows 400 anonymous or 4,000 standard credits per day. Each request costs one to four credits based on area. ADSB.lol starts at 500 daily requests. Select the applicable daily allowance after entering a key. Other default ceilings follow the free plans of [Open-Meteo](https://open-meteo.com/en/pricing), [Geoapify](https://www.geoapify.com/pricing-details/), [Stadia Maps](https://stadiamaps.com/products/maps/) and [Thunderforest](https://www.thunderforest.com/pricing/).
+
+Estimates count local attempts and roll over at UTC day and month boundaries. The device checkpoints totals every 15 minutes to reduce flash writes. Restarting between checkpoints can lose some counts. Other users, devices, tabs and account-wide usage are outside these counters. HTTP 429 and Retry-After pause the affected source. Workers reuse HTTPS connections where possible and back off independently. The board limits feed TLS sessions to two and uses the ESP-IDF trust bundle.
+
+The map worker loads visible tiles only, starting with cached areas. It keeps up to 12 decoded tiles in PSRAM and reserves LittleFS for up to 24 viewed OSM tiles under the [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/). It initializes only an erased data partition. Third-party keyed tiles stay in memory subject to cache headers. The browser transport keeps viewed OSM tiles locally for seven days. Route, aircraft and photo responses share a bounded 16-entry PSRAM cache of up to 384 KiB, with a default lifetime of up to 24 hours. Expiration, eviction, restart and provider cache directives may shorten this. Tap **Clear cache** twice to purge local feed caches while preserving credentials, presets, calibration and usage estimates.
+
+### Aircraft details
+
+The dashed green line estimates the direct great-circle route. The cyan trace joins actual ADS-B fixes seen by this display, up to 48 per aircraft. The marker on the route follows the latest matching fix. Interpolation smooths the main radar between samples and never adds observations to the trace. An old fix is labeled on the route. Callsigns can be reused. The firmware rejects geographically implausible matches and shows **Route unavailable** when no plausible pair is available. An illustration stands in when the photo cannot be loaded.
+
+PNG decoding uses LodePNG in lib/lodepng. JPEG decoding uses [stb_image](lib/stb/stb_image.h).
 
 ## Navigation flow
 
@@ -24,6 +47,10 @@ The [state machine](src/navigation.h) owns screen transitions. The firmware and 
 ```mermaid
 flowchart TD
     Tabs[Radar / Weather / Settings] --> Locations
+    Radar -->|Tap aircraft or strip| Aircraft
+    Aircraft -->|Airport pair| Route
+    Route -->|Back| Aircraft
+    Aircraft -->|Back| Radar
     Locations -->|Search or edit location| Center[Map center]
     Locations -->|Select preset| Last[Radar or Weather]
     Center -->|Find city or airport| Search
@@ -39,6 +66,11 @@ flowchart TD
     Slots --> Confirm[Replace preset]
     Confirm -->|Cancel| Slots
     Confirm -->|Replace| Radar
+    Settings --> Providers[Data Providers]
+    Providers --> Service[Configure service]
+    Service --> Status[Status and API keys]
+    Status --> Credential
+    Credential -->|Save or Back| Status
     Settings --> Updates
     Updates -->|Configure| UpdateSettings[Update settings]
     UpdateSettings --> Entry[Source or interval]
@@ -115,13 +147,15 @@ To change to a compatible HTTPS Nominatim host, set `GIGI_OSM_HOST` before start
 
 ## Interactive simulator
 
+The optional ignored file `.tools/simulator-airports.json` supplies up to six additional presets on this computer. Use a JSON array with one row per airport in the order `[name, ICAO, latitude, longitude]`. Only empty slots on page two are filled. All local choices stay out of distributed firmware and Git.
+
 Run `make setup` on a fresh machine. Use Python 3.10+ for `./scripts/setup-browser.sh` to install the project-local Emscripten SDK. Then run `make simulator` and open [GigiRadar](http://127.0.0.1:8765/). The server binds to loopback and supplies the cross-origin isolation headers needed by the WebAssembly worker. Use a modern browser with shared memory support.
 
-- `make browser` builds src/main.cpp and the same C++ headers and PNG decoder for WebAssembly. Reload the tab after rebuilding. The simulator runs setup and loop, with browser adapters for the LCD, touch, timers, storage, network and tasks. A Python transport forwards only supported feed requests. It caches map tiles locally for seven days. The browser has separate saved presets from the physical board and uses a simulated Wi-Fi network. No Wi-Fi password is needed.
+- `make browser` builds src/main.cpp and the same C++ headers and PNG decoder for WebAssembly. Reload the tab after rebuilding. The simulator runs setup and loop, with browser adapters for the LCD, touch, timers, storage, network and tasks. A Python transport forwards only supported feed requests. It caches viewed OSM tiles locally for seven days. The browser has separate saved presets from the physical board and uses a simulated Wi-Fi network. No Wi-Fi password is needed.
 - Touch, drag or click the display. The mouse wheel and +/− zoom. Left and right browse flights or reports. M switches between radar and weather. You can type in the location editor and use Tab for the next coordinate. The 1× and 2× buttons resize the display only.
 - Browser and board builds target different processors. The simulator does not reproduce physical panel inversion, USB, radio behavior, memory limits or actual touchscreen timing. Use the board for those tests. QEMU remains a separate serial smoke test.
-- `make map-test` runs offline regression tests. Run `.venv/bin/python scripts/font.py` to regenerate the firmware glyphs from the bundled Inter font.
-- For an end-to-end browser check with Chrome and Node.js installed, start the simulator, then run `npm install --prefix .tools/ui-browser playwright-core` and `NODE_PATH=.tools/ui-browser/node_modules node tests/navigation_web.cjs`. It uses a fresh browser profile and simulated feed responses.
+- `make map-test` runs offline regression tests. Run `.venv/bin/python scripts/font.py` to regenerate the firmware glyphs from the bundled Inter font. Airport code glyphs use [Nunito](fonts/Nunito-OFL.txt) via `scripts/airport_font.py`.
+- For an end-to-end browser check with Chrome and Node.js installed, start the simulator, then run `npm install --prefix .tools/ui-browser playwright-core` and `NODE_PATH=.tools/ui-browser/node_modules node tests/navigation_web.cjs`. Run `NODE_PATH=.tools/ui-browser/node_modules node tests/providers_web.cjs` to exercise failover, OAuth, key isolation, cache clearing and route validation. Both checks use isolated profiles and simulated feeds.
 
 ## Join a network
 

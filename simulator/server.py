@@ -39,7 +39,7 @@ def kind(t, category):
 def fetch(center,zoom):
     lat,lon = center
     # Query the far corner of the current view, with a projection margin.
-    radius = max(1,math.ceil(154*21640*math.cos(math.radians(lat))/(256*2**zoom)))
+    radius = max(1,math.ceil(156*21640*math.cos(math.radians(lat))/(256*2**zoom)))
     key = (center,radius)
     global last_request
     with lock:
@@ -70,7 +70,7 @@ def visible(data,center,zoom):
         xx,yy=layers.project(ac['lat'],ac['lon'],zoom)
         world=256*2**zoom
         x,y=(round(xx)-x0+world//2)%world-world//2,round(yy)-y0
-        if not (0<=x<240 and 0<=y<164): continue
+        if not (0<=x<240 and 0<=y<layers.MAP_SIZE[1]): continue
         def number(key,default=-1):
             v=ac.get(key)
             return round(v) if isinstance(v,(int,float)) and math.isfinite(v) else default
@@ -78,7 +78,7 @@ def visible(data,center,zoom):
         ident=clean(ac.get('hex'),10)
         planes.append([clean(ac.get('flight') or ident,10),t,number('alt_baro'),number('gs'),
                        number('track',0)%360,x,y+layers.TOP,kind(t,ac.get('category')),ident])
-    planes.sort(key=lambda p: (p[5]-120)**2+(p[6]-126)**2)
+    planes.sort(key=lambda p: (p[5]-120)**2+(p[6]-layers.TOP-layers.MAP_SIZE[1]//2)**2)
     return planes[:256]
 
 
@@ -115,7 +115,7 @@ def make_frame(code,zoom,weather,args):
     index=int(args.get('index',['0'])[0]) % max(1,len(planes))
     index=next((i for i,p in enumerate(planes) if p[-1]==follow),index)
     live=not data['error'] and abs(time.time()-data['stamp'])<90
-    wx=status['wx'].upper()
+    wx="N/A" if weather else "WX"
     lines=[f'{code} {len(planes)} {index} {int(live)} {wx} {int(status["map"])} {zoom}']
     lines.extend(' '.join(map(str,p[:-1])) for p in planes)
     raw=('\n'.join(lines)+'\n').encode()+rgb

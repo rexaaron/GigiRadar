@@ -7,6 +7,7 @@ async function run(browser){
     const page=await browser.newPage({viewport:{width:1080,height:940}});
     const errors=[];
     page.on('pageerror',err=>errors.push(err.message));
+    await page.route('**/local-airports',route=>route.fulfill({json:[]}));
     await page.route('**/feed?*',async route=>{
         const url=new URL(route.request().url()).searchParams.get('url');
         let data=[];
@@ -14,7 +15,14 @@ async function run(browser){
             data=[{type:'aerodrome',name:'Example airport',lat:'52.31',lon:'4.7683',
                    namedetails:{icao:'EHAM',iata:'AMS'}}];
         }
-        if(url.includes('adsb.lol'))data={ac:[]};
+        if(url.startsWith('https://opendata.adsb.fi/'))data={now:Date.now()/1000,ac:[
+            {flight:'TEST101',hex:'abcdef',lat:40.6413,lon:-73.7781,t:'A320',track:55,gs:190,alt_baro:8000}
+        ]};
+        if(url.endsWith('/TEST101.json'))data={callsign:'TEST101',_airports:[
+            {name:'Kennedy',icao:'KJFK',iata:'JFK',lat:40.64,lon:-73.78},
+            {name:'Logan',icao:'KBOS',iata:'BOS',lat:42.36,lon:-71.01}
+        ]};
+        if(url.includes('/metar?'))data=[{icaoId:'KJFK',obsTime:Math.floor(Date.now()/1000),fltCat:'MVFR'}];
         await route.fulfill({status:200,body:JSON.stringify(data),contentType:'application/json'});
     });
     await page.goto('http://127.0.0.1:8765/');
@@ -33,6 +41,24 @@ async function run(browser){
         await expect(screen);
     }
     await expect('Radar');
+    await page.waitForFunction(()=>{
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(115,127,11,11).data;
+        return pixels.some((channel,i)=>i%4===1&&channel===255);
+    },null,{timeout:5000});
+    await touch(120,132,'Aircraft');
+    // Let the mock lookup return before pressing the airport row.
+    await page.waitForFunction(()=>{
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(80,231,5,6).data;
+        return pixels.some((channel,i)=>i%4===2&&channel===255);
+    },null,{timeout:5000});
+    await touch(105,230,'Route');
+    await page.keyboard.press('Escape');
+    await expect('Aircraft');
+    await touch(190,18,'Radar');
+    await touch(117,244,'Aircraft');
+    await touch(195,16,'Radar');
+    await touch(192,24,'Radar');
+    await touch(192,24,'Radar');
     await touch(200,290,'Settings');
     await touch(172,21,'Updates');
     await touch(93,291,'Update settings');

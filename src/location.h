@@ -31,15 +31,15 @@ void startLocation(){
 void stationDone(){stationEdit.toCharArray(draft.station,5);go(Event::Apply);}
 void reviewSlot(){
     beginScreen();
-    ui.centered(120,37,"Replace preset?",radar::ink,4);
+    ui.centered(120,37,config.airports[slot].station[0]?"Replace preset?":"Save preset?",radar::ink,4);
     const auto &before=config.airports[slot];
-    ui.centered(120,83,locationNames[slot][0]?locationNames[slot]:before.station,muted,2,220);
+    ui.centered(120,83,locationNames[slot][0]?locationNames[slot]:before.station[0]?before.station:"Empty slot",muted,2,220);
     ui.caret(120,114,mint,true);
     ui.centered(120,149,fit(draftName,215,2).c_str(),mint,2);
     char coords[46];snprintf(coords,sizeof coords,"%.5f, %.5f",draft.lat,draft.lon);
     ui.centered(120,182,coords,radar::ink,3);
     ui.centered(120,214,("Weather   "+String(draft.station)).c_str(),muted,3);
-    ui.button(3,252,116,60,"Cancel");ui.button(120,252,117,60,"Replace",true);
+    ui.button(3,252,116,60,"Cancel");ui.button(120,252,117,60,before.station[0]?"Replace":"Save",true);
     flushDisplay();
 }
 void findPlace(){
@@ -187,7 +187,7 @@ void locationTap(int x,int y){
     }else if(screen()==Screen::Confirm&&y>=252){
         if(x<120){go(Event::Back);return;}
         config.airports[slot]=draft;draftName.toCharArray(locationNames[slot],26);
-        if(storage)prefs.putBytes("labels",locationNames,sizeof locationNames);
+        if(storage)prefs.putBytes("labels2",locationNames,sizeof locationNames);
         selectSlot();
     }else if(screen()==Screen::Coords){
         if(y<43&&x<64)go(Event::Back);

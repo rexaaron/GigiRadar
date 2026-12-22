@@ -1,2 +1,2 @@
 #pragma once
-#define GIGI_BUILD 6
+#define GIGI_BUILD 7

@@ -14,7 +14,18 @@ String encodeField(const char *text){
     }
     return out;
 }
+// Keep two reusable sockets, but let only one worker do TLS work at a
+// time. Acquire after reserving a socket to avoid blocking its current owner.
+std::mutex exchangeLock;
+void pauseWorker(unsigned ms){
+#ifdef __EMSCRIPTEN__
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#else
+    delay(ms);
+#endif
+}
 struct Transport {
+    bool firstRequest=true;
     uint8_t *bytes=nullptr;
     size_t size=0,capacity=0;
     int status=0;
@@ -134,7 +145,18 @@ struct Transport {
                 esp_http_client_delete_header(client,name);
                 if(key.length()&&esp_http_client_set_header(client,name,key.c_str())!=ESP_OK){close();return false;}
             }
-            auto err=esp_http_client_perform(client);
+            esp_err_t err;
+            {
+                Lock turn(exchangeLock);
+                if(updates::job!=updates::Job::Idle){close();return false;}
+                if(firstRequest){
+                    firstRequest=false;
+                    bootdiag::mark(id==Noaa||id==Meteo?bootdiag::Weather:
+                        id==Rain||id==Osm||needsKey(id)?bootdiag::Tiles:bootdiag::Traffic);
+                }
+                err=esp_http_client_perform(client);
+            }
+            pauseWorker(30);
             status=esp_http_client_get_status_code(client);
             bool complete=err==ESP_OK&&esp_http_client_is_complete_data_received(client);
             Serial.printf("GET %s %d %u B %lu ms%s\n",host.c_str(),status,unsigned(size),millis()-started,
@@ -149,7 +171,12 @@ struct Transport {
 #else
     void close(){}
     bool exchange(const String &url,Id,const String &key,const String &form){
-        int n=browserGet(url.c_str(),bytes,capacity,key.c_str(),form.c_str(),&retrySeconds,&maxAge);
+        int n;
+        {
+            Lock turn(exchangeLock);
+            n=browserGet(url.c_str(),bytes,capacity,key.c_str(),form.c_str(),&retrySeconds,&maxAge);
+        }
+        pauseWorker(30);
         status=n<0?-n:n?200:0;
         size=n>0?n:0;
         return size>0;

@@ -9,6 +9,7 @@ extern "C" esp_err_t esp_crt_bundle_attach(void *conf);
 #include <esp_task_wdt.h>
 #include "ota_config.h"
 #include "ota_image.h"
+#include "boot_diagnostics.h"
 #include "ota_page.h"
 
 #if !CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE || !CONFIG_APP_ROLLBACK_ENABLE
@@ -297,6 +298,7 @@ bool serve(){
     return true;
 }
 void rollback(){
+    bootdiag::mark(bootdiag::Rejected);
     Serial.println("OTA startup failed, rolling back");
     delay(150);
     esp_ota_mark_app_invalid_rollback_and_reboot();
@@ -308,6 +310,7 @@ void beginBoot(){
     esp_ota_get_state_partition(running,&status);
     state.trial=status==ESP_OTA_IMG_PENDING_VERIFY;
     Serial.printf("OTA %s slot %s state %d trial %d\n",marker,running->label,int(status),state.trial);
+    bootdiag::begin(state.trial);
     if(state.trial){
         if(esp_task_wdt_add(nullptr)!=ESP_OK)rollback();
         report("Running startup tests");
@@ -325,6 +328,7 @@ void start(){
     uint32_t attempted=settings.getUInt("attempt",0);
     if(!state.trial&&attempted){
         if(attempted!=GIGI_BUILD){
+            bootdiag::preserveRollback(attempted);
             state.failed=std::max(attempted,state.failed);
             if(!settings.putUInt("failed",state.failed)){report("Boot record failed");return;}
             Serial.printf("OTA rolled back from build %u to %u\n",attempted,GIGI_BUILD);
@@ -332,6 +336,7 @@ void start(){
         }
         settings.remove("attempt");
     }
+    bootdiag::mark(bootdiag::Service);
     if(!serve()||xTaskCreatePinnedToCore(worker,"updates",16384,nullptr,1,nullptr,1)!=pdPASS){
         report("Update service failed");return;
     }
@@ -351,6 +356,7 @@ void tick(bool healthy){
     if(millis()-startup<15000||loops<100)return;
     if(esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK)rollback();
     esp_task_wdt_delete(nullptr);
+    bootdiag::mark(bootdiag::Verified);
     settings.remove("attempt");
     {
         Lock lock(mutex);

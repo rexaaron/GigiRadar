@@ -476,6 +476,7 @@ void setup(){
     Serial.println("GigiRadar | Portrait radar");
 #ifndef GIGI_SIMULATOR
     updates::beginBoot();
+    bootdiag::mark(bootdiag::Panel);
 #endif
     pinMode(backlight,OUTPUT);
     storage=prefs.begin("gigiradar",false);
@@ -497,6 +498,9 @@ void setup(){
     Wire.beginTransmission(touchAddr);
     touchReady=Wire.endTransmission()==0;
     if(!touchReady){lcd.drawString("Touch unavailable",10,100,2);return;}
+#ifndef GIGI_SIMULATOR
+    bootdiag::mark(bootdiag::Wifi);
+#endif
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
@@ -523,6 +527,7 @@ void loop() {
         int c=Serial.read();
         if(c=='\n'){
             command[length]=0;
+            if(!strcmp(command,"OTA-DIAG"))bootdiag::print();
             if(!strcmp(command,"OTA-STATUS")){
                 auto s=updates::snapshot();
                 esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;

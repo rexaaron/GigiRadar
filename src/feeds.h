@@ -8,6 +8,9 @@
 #include <ArduinoJson.h>
 #include <lodepng.h>
 #include <new>
+#ifdef __EMSCRIPTEN__
+#include <chrono>
+#endif
 #include "feed_types.h"
 
 namespace feeds {
@@ -436,10 +439,13 @@ void reports(View v,Result &out,RecentReport &entry){
     std::copy_n(d,17,entry.lines);
 }
 
-void awaitClock(){
-    for(int i=0;i<100&&time(nullptr)<1700000000;i++)delay(100);
+void awaitClock(bool &first,unsigned offset){
+    for(int i=0;i<100&&time(nullptr)<1700000000;i++)pauseWorker(100);
+    if(first&&offset)pauseWorker(offset);
+    first=false;
 }
 void mapWorker(void*){
+    bool first=true;
     tileStore::mount();
     uint32_t lastUse=0;
     for(;;){
@@ -453,7 +459,7 @@ void mapWorker(void*){
         }else
 #endif
         xQueueReceive(mapRequests,&v,portMAX_DELAY);
-        awaitClock();
+        awaitClock(first,400);
         static unsigned cleared=0;
         if(cleared!=purge){
             cleared=purge;
@@ -474,11 +480,12 @@ void mapWorker(void*){
     }
 }
 void reportWorker(void*){
+    bool first=true;
     unsigned next=0,epoch=0;
     for(;;){
         View v;
         xQueueReceive(reportRequests,&v,portMAX_DELAY);
-        awaitClock();
+        awaitClock(first,v.weather?0:1000);
         if(epoch!=generation){
             epoch=generation;
             for(auto &r:recent)r=RecentReport{};
@@ -487,7 +494,7 @@ void reportWorker(void*){
         RecentReport *hit=nullptr;
         for(auto &r:recent)if(*r.station&&r.units==v.units&&!strcmp(r.station,v.station))hit=&r;
         if(!hit){
-            if(!v.weather)delay(350);
+            if(!v.weather)pauseWorker(100);
             if(uxQueueMessagesWaiting(reportRequests))continue;
             hit=&recent[next++%6];*hit=RecentReport{};
             strcpy(hit->station,v.station);hit->units=v.units;
@@ -504,6 +511,7 @@ void reportWorker(void*){
 namespace feeds {
 #include "route_lookup.h"
 void worker(void*){
+    bool first=true;
     View v{};
     uint32_t lastUse=0;
     for(;;){
@@ -518,7 +526,7 @@ void worker(void*){
         }else
 #endif
         xQueueReceive(requests,&v,portMAX_DELAY);
-        awaitClock();
+        awaitClock(first,0);
         if(uxQueueMessagesWaiting(requests))continue;
         static unsigned epoch=0;
         if(epoch!=generation){
@@ -548,6 +556,9 @@ void worker(void*){
     }
 }
 bool begin(){
+#ifndef __EMSCRIPTEN__
+    bootdiag::mark(bootdiag::Workers);
+#endif
     constexpr int pool=8;
     requests=xQueueCreate(1,sizeof(View));
     mapRequests=xQueueCreate(1,sizeof(View));
@@ -562,8 +573,10 @@ bool begin(){
         Result *p=new(mem) Result{};
         release(p);
     }
-    return xTaskCreatePinnedToCore(worker,"feeds",16384,nullptr,1,nullptr,0)==pdPASS&&
-           xTaskCreatePinnedToCore(reportWorker,"reports",14336,nullptr,1,nullptr,0)==pdPASS&&
-           xTaskCreatePinnedToCore(mapWorker,"tiles",16384,nullptr,1,nullptr,0)==pdPASS;
+    // Time-slice CPU0 with its watched idle task even during long TLS calls.
+    constexpr int priority=0;
+    return xTaskCreatePinnedToCore(worker,"feeds",16384,nullptr,priority,nullptr,0)==pdPASS&&
+           xTaskCreatePinnedToCore(reportWorker,"reports",14336,nullptr,priority,nullptr,0)==pdPASS&&
+           xTaskCreatePinnedToCore(mapWorker,"tiles",16384,nullptr,priority,nullptr,0)==pdPASS;
 }
 }

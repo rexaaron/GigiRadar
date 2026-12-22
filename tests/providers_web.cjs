@@ -20,13 +20,16 @@ async function run(browser){
     };
     page.on('pageerror',()=>errors.push('Page error'));
     page.on('console',m=>{if(m.text().includes(secret)||m.text().includes(token))errors.push('Credential logged');});
-    let mode=0;
+    let mode=0,active=0,peak=0;
+    const starts=new Map();
     const count=part=>calls.filter(v=>v.includes(part)).length;
     let purges=0;
     await page.route('**/purge',r=>{purges++;return r.fulfill({status:204});});
     await page.route('**/local-airports',r=>r.fulfill({json:[]}));
-    await page.route('**/feed?*',async r=>{
+    const respond=async r=>{
         const req=r.request(),url=new URL(req.url()).searchParams.get('url');
+        const host=new URL(url).hostname;
+        if(!starts.has(host))starts.set(host,Date.now());
         if(url.includes(secret)||url.includes(token))errors.push('Credential leaked into URL');
         calls.push(url);
         const body=JSON.parse(req.postData()||'{}');
@@ -57,10 +60,21 @@ async function run(browser){
         if(url.includes('/metar?'))return r.fulfill({json:[{icaoId:'KJFK',obsTime:now,fltCat:'VFR'}]});
         if(url.includes('open-meteo'))return r.fulfill({json:{current:{time:'2026-01-01T11:00',relative_humidity_2m:67}}});
         await r.fulfill({json:[]});
+    };
+    await page.route('**/feed?*',async r=>{
+        ++active;peak=Math.max(peak,active);
+        try{
+            if(!mode)await page.waitForTimeout(70);
+            await respond(r);
+        }finally{--active;}
     });
     await page.goto('http://127.0.0.1:8765/');
     await screen('Radar');
     await waitFor(()=>count('api.adsb.lol')&&count('open-meteo'));
+    assert.equal(peak,1);
+    const first=starts.get('opendata.adsb.fi');
+    assert.ok(starts.get('tile.openstreetmap.org')-first>=250);
+    assert.ok(starts.get('aviationweather.gov')-first>=750);
     const order=calls.filter(v=>/adsb\.fi|states\/all|api\.adsb\.lol/.test(v));
     assert.equal(order.length,3);assert.ok(order[0].includes('adsb.fi')&&order[1].includes('opensky'));
     await page.waitForTimeout(200);
@@ -98,6 +112,7 @@ async function run(browser){
     await back('Radar');
     await page.reload();await screen('Radar');
     await waitFor(()=>count('auth.opensky')>=2&&count('geoapify')>=2);
+    console.log("Peak simultaneous startup requests",peak,"map delay",starts.get("tile.openstreetmap.org")-first,"weather delay",starts.get("aviationweather.gov")-first);
     assert.deepEqual(errors,[]);
     console.log('WASM provider failover, 429, route rejection, key isolation, OAuth and saved settings passed');
 }

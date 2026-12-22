@@ -14,6 +14,7 @@ int main(){
     radar::Radar<Display> ui{display};
     char airport[10],weather[16];
     if(scanf("%9s",airport)!=1) return 1;
+    radar::theme(false,std::string(airport)=="WXREPORT");
     if(std::string(airport)=="WXREPORT"){
         char station[5],line[4098];
         int page;

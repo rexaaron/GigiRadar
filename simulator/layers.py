@@ -87,12 +87,10 @@ def background(center,zoom):
     # Same dark chart as radar::chart on the ESP32.
     def chart(c):
         r,g,b=c
-        shade=(255-((r+2*g+b)>>2))*59//255
-        if b>r+22 and g>r+14 and b>=g: return (6,23,37)
-        if g>r+10 and g>b+7:
-            leaf=min(12,(g-r)//3)
-            return (17+shade//2,53+shade//2+leaf,52+shade//2+leaf//2)
-        return (22+shade,44+shade,56+shade)
+        if b>r+22 and g>r+14 and b>=g: return (5,5,5)
+        value=min(106,25+(255-((r+2*g+b)>>2))*36//100)
+        if g>r+9 and g>b+7: value-=6
+        return (value,value,value)
     base.putdata([chart(c) for c in base.getdata()])
     return base
 

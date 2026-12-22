@@ -316,6 +316,8 @@ struct RecentReport {
     int units=0;
     double lat=0,lon=0;
     char station[5]{};
+    radar::Airfield field;
+    uint32_t fieldChecked=0;
     std::string lines[17];
     uint32_t remaining(int i)const{
         auto age=millis()-stamps[i];
@@ -325,6 +327,7 @@ struct RecentReport {
 RecentReport recent[6];
 void reports(View v,Result &out,RecentReport &entry){
     auto d=out.report;
+    out.field=entry.field;
     std::copy_n(entry.lines,17,d);
     for(int k=0;k<2;k++){
         if(entry.remaining(k))continue;
@@ -335,7 +338,7 @@ void reports(View v,Result &out,RecentReport &entry){
         }
         if(k&&d[0]!="OFFLINE"){
             auto first=take(v,Layer::Metar);
-            std::copy_n(d,17,first->report);
+            first->field=entry.field;std::copy_n(d,17,first->report);
             first->report[2]="SYNCING";first->report[3]="Loading forecast";
             publish(first);
         }
@@ -408,9 +411,26 @@ void reports(View v,Result &out,RecentReport &entry){
         else if(cavok||sky=="CLR"||sky=="FEW"||sky=="SCT"||sky=="SKC"||sky=="NSC")d[11]="None reported";
     }
     if(uxQueueMessagesWaiting(reportRequests))return;
+    if(!entry.fieldChecked||millis()-entry.fieldChecked>=(entry.field.loaded?86400000u:300000u)){
+        auto first=take(v,Layer::Metar);
+        first->field=entry.field;std::copy_n(d,17,first->report);publish(first);
+        entry.fieldChecked=millis();
+        JsonDocument doc(&alloc);
+        if(weather.json(String("https://aviationweather.gov/api/data/airport?ids=")+v.station+"&format=json",doc,Noaa)){
+            radar::Airfield field;
+            field.loaded=true;
+            for(JsonObject a:doc.as<JsonArray>())if(a["icaoId"]==v.station){
+                for(JsonObject r:a["runways"].as<JsonArray>())
+                    field.add(r["id"]|"",r["alignment"]|-1);
+            }
+            entry.field=field;
+        }else if(weather.status==204){entry.field={};entry.field.loaded=true;}
+        out.field=entry.field;
+        if(uxQueueMessagesWaiting(reportRequests))return;
+    }
     if(!entry.remaining(2)||fabs(entry.lat-v.lat)>.02||fabs(entry.lon-v.lon)>.02){
         auto first=take(v,Layer::Metar);
-        std::copy_n(d,17,first->report);publish(first);
+        first->field=entry.field;std::copy_n(d,17,first->report);publish(first);
         entry.lat=v.lat;entry.lon=v.lon;
         entry.stamps[2]=millis();entry.wait[2]=60000;
         for(int i=12;i<17;i++)d[i]="--";
@@ -479,6 +499,40 @@ void mapWorker(void*){
         tileStore::flush();
     }
 }
+void nearbyAirports(const View &v,Nearby &out){
+    out={};
+    auto b=out.area=Bounds::around(v,true);
+    String url=String("https://aviationweather.gov/api/data/stationinfo?bbox=")+
+        String(b.south,4)+","+String(b.west,4)+","+String(b.north,4)+","+String(b.east,4)+"&format=json";
+    JsonDocument doc(&alloc);
+    if(!weather.json(url,doc,Noaa)){
+        out.valid=weather.status==204;
+        return;
+    }
+    if(!doc.is<JsonArray>())return;
+    out.valid=true;
+    for(JsonObject a:doc.as<JsonArray>()){
+        const char *code=a["icaoId"]|"";
+        const char *iata=a["iataId"]|"";
+        if(strlen(code)!=4||strspn(code,"ABCDEFGHIJKLMNOPQRSTUVWXYZ")!=4||strlen(iata)!=3)continue;
+        bool metar=false;
+        for(JsonVariant type:a["siteType"].as<JsonArray>())if(type=="METAR")metar=true;
+        if(!metar||!a["lat"].is<double>()||!a["lon"].is<double>())continue;
+        double lat=a["lat"].as<double>(),lon=a["lon"].as<double>();
+        if(!(lat>=b.south&&lat<=b.north&&lon>=b.west&&lon<=b.east))continue;
+        auto &station=out.items[out.count++];
+        station.lat=lat;station.lon=lon;strcpy(station.code,code);
+        if(out.count==32)break;
+    }
+    // At low zoom the display cannot fit every label. Prefer nearby fields.
+    const double scale=cos(v.lat*route::rad);
+    auto distance=[&](const Nearby::Station &a){
+        return sq(a.lat-v.lat)+sq((a.lon-v.lon)*scale);
+    };
+    std::sort(out.items,out.items+out.count,[&](const Nearby::Station &a,const Nearby::Station &b){
+        return distance(a)<distance(b);
+    });
+}
 void reportWorker(void*){
     bool first=true;
     unsigned next=0,epoch=0;
@@ -491,6 +545,11 @@ void reportWorker(void*){
             for(auto &r:recent)r=RecentReport{};
         }
         if(v.clearOnly)continue;
+        if(v.nearbyOnly){
+            auto out=take(v,Layer::Nearby);
+            nearbyAirports(v,out->nearby);
+            weather.close();publish(out);continue;
+        }
         RecentReport *hit=nullptr;
         for(auto &r:recent)if(*r.station&&r.units==v.units&&!strcmp(r.station,v.station))hit=&r;
         if(!hit){
@@ -537,11 +596,18 @@ void worker(void*){
         if(v.photoHex[0]||v.callsign[0]){
             trafficCache.clear();
             auto lookup=take(v,Layer::Journey);
-            lookupRoute(v,lookup->trip);
+            route::Journey trip{};
+            Id provider=lookupRoute(v,trip);
+            lookup->trip=trip;
             publish(lookup);
             if(uxQueueMessagesWaiting(requests)){data.close();continue;}
             auto out=take(v,Layer::Photo);
             loadPhoto(v.photoHex,*out);
+            // The first result already unlocked the map. Fill in missing details
+            // only for this selection, using the same bounded response cache.
+            if(trip.available&&(!*trip.origin.city||!*trip.destination.city))
+                lookupRoute(v,trip,provider);
+            out->trip=trip;
             data.close();publish(out);continue;
         }
         auto out=take(v,v.query[0]?Layer::Search:v.follow?Layer::Follow:Layer::Traffic);

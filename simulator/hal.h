@@ -78,8 +78,13 @@ int writeSetting(const char *key,const void *src,int n){
     return n;
 }
 #else
-EM_JS(int,readLocalAirport,(int index,char *label,char *station,double *lat,double *lon),{
-    const row=(Module["localAirports"]||[])[index];
+EM_JS(int,localAirportsFirst,(),{
+    return (Module["localAirports"]||{}).showFirst===true?1:0;
+});
+EM_JS(int,readLocalAirport,(int group,int index,char *label,char *station,double *lat,double *lon),{
+    const local=Module["localAirports"]||[];
+    const rows=group===0?(local.other||[]):group===1?(local.presets||local):(local.previous||[]);
+    const row=rows[index];
     if(!Array.isArray(row)||row.length!==4)return 0;
     const [name,icao,y,x]=row;
     if(typeof name!=="string"||!name||typeof icao!=="string"||!/^[A-Z]{4}$/.test(icao)

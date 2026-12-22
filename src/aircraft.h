@@ -10,26 +10,29 @@ route::Journey trip{};
 route::Overview overview;
 feeds::Result *chart=nullptr;
 const char *code(const route::Stop &stop){return *stop.iata?stop.iata:stop.icao;}
+const char *city(const route::Stop &stop){return *stop.city?stop.city:stop.name;}
 void routeRow(int y){
     ui.glass(5,y,230,54,15,radar::panel);
     if(!trip.available){
         ui.centered(120,y+26,lookingUp?"Finding route...":"Route unavailable",muted,3);
         return;
     }
-    const auto &a=trip.origin,&b=trip.destination;
-    ui.centered(43,y+19,code(a),radar::cyan,2,70);
-    ui.centered(185,y+19,code(b),mint,2,64);
-    ui.centered(43,y+39,a.icao,muted);
-    ui.centered(185,y+39,b.icao,muted);
-    ui.box(82,y+27,62,1,radar::line);
-    ui.circle(82,y+27,3,radar::cyan,true);ui.circle(144,y+27,3,mint,true);
-    for(int i=0;i<5;i++)ui.box(108+i,y+22+i,2,2,mint);
-    for(int i=0;i<5;i++)ui.box(112-i,y+26+i,2,2,mint);
-    ui.caret(225,y+26,mint,false);
+    for(int i=0;i<2;i++){
+        const auto &stop=i?trip.destination:trip.origin;
+        int x=i?178:62;
+        String label=String(i?"To  ":"From  ")+code(stop);
+        ui.centered(x,y+14,label.c_str(),i?mint:radar::cyan,1,100);
+        ui.centered(x,y+34,fit(city(stop),90,1).c_str(),radar::ink,2,90);
+    }
+    ui.circle(120,y+27,10,radar::tint,true);
+    ui.box(114,y+26,11,2,mint);
+    ui.caret(124,y+27,mint,false);
 }
 void drawRoute(){
     beginScreen();
-    ui.text(10,13,plane.id,stale()?radar::amber:mint,2,156);
+    ui.text(9,3,plane.id,stale()?radar::amber:mint,2,156);
+    String distance=String(int(round(3440.065*route::distance({plane.lat,plane.lon},trip.destination.at))))+" nm to "+code(trip.destination);
+    ui.text(9,23,distance.c_str(),muted,1,158);
     ui.button(163,0,74,40,"Back");
     if(chart)memcpy(surface.pixels+radar::top*240,chart->map,sizeof chart->map);
     else ui.box(0,radar::top,240,radar::mapH,radar::panel);
@@ -56,13 +59,16 @@ void drawRoute(){
     ui.marker(marker,true);
     for(int i=0;i<2;i++){
         auto &stop=i?trip.destination:trip.origin;
-        int y=radar::mapEnd+12+25*i;
-        ui.text(10,y,stop.icao,i?mint:radar::cyan,3);
-        ui.text(62,y,fit(stop.name,171,3).c_str(),radar::ink,3,234);
+        int y=radar::mapEnd+6+i*30;
+        ui.text(10,y,code(stop),i?mint:radar::cyan,3,56);
+        ui.text(60,y,fit(city(stop),171,3).c_str(),radar::ink,3,234);
+        ui.text(10,y+15,stop.icao,muted,1,56);
+        if(*stop.city&&strcmp(stop.city,stop.name))
+            ui.text(60,y+15,fit(stop.name,171,1).c_str(),muted,1,234);
     }
-    ui.centered(56,294,"- - Estimated",mint,1);
-    ui.centered(174,294,stale()?"Last known fix":actual?"ADS-B track":"ADS-B fix",stale()?radar::amber:radar::cyan,1);
-    ui.centered(120,310,chart?chart->mapCredit:"Loading map...",muted,1);
+    ui.centered(56,298,"- - Estimated",mint,1);
+    ui.centered(174,298,stale()?"Last known fix":actual?"ADS-B track":"ADS-B fix",stale()?radar::amber:radar::cyan,1);
+    ui.centered(120,312,chart?chart->mapCredit:"Loading map...",muted,0);
     flushDisplay();
 }
 void openRoute(){
@@ -84,8 +90,13 @@ void closeRoute(){
 void illustration(){
     auto wing=radar::cyan,body=radar::ink,window=radar::bg;
     auto stroke=[](int x,int y,int u,int v,int thick,uint16_t c){
-        int n=std::max(1,std::max(abs(x-u),abs(y-v)));
-        for(int i=0;i<=n;++i)ui.box(x+(u-x)*i/n,y+(v-y)*i/n,thick,thick,c);
+        float dx=u-x,dy=v-y,len=std::max(1.f,dx*dx+dy*dy);
+        for(int j=std::min(y,v);j<std::max(y,v)+thick;j++)for(int i=std::min(x,u);i<std::max(x,u)+thick;i++){
+            float a=i-x-(thick-1)*.5f,b=j-y-(thick-1)*.5f;
+            float t=std::min(1.f,std::max(0.f,(a*dx+b*dy)/len));
+            a-=dx*t;b-=dy*t;
+            ui.shadePixel(i,j,c,lroundf(15*((thick+1)*.5f-sqrtf(a*a+b*b))));
+        }
     };
     for(int y=54;y<174;++y)
         ui.box(17,y,206,1,ui.mix(radar::panel,radar::tint,15*(y-54)/120));
@@ -107,12 +118,22 @@ void illustration(){
         for(int x:{126,164}){stroke(x,125,x+3,136,2,body);ui.circle(x+4,138,4,wing,true);}
     }else{
         stroke(51,85,68,108,7,wing);stroke(52,85,60,85,3,wing);
-        for(int i=0;i<32;i++)stroke(78+i,81,120+i/2,112,2,wing);
+        auto sweptWing=[&](int y,int step,int length,float x,float sweep,float width){
+            for(int j=0;j<length;j++){
+                float t=float(j)/length;
+                float left=x-sweep*t,right=left+width-(width-6)*t;
+                for(int i=int(left);i<right;i++){
+                    float cover=std::min(i+1.f,right)-std::max(float(i),left);
+                    ui.shadePixel(i,y+j*step,wing,lroundf(cover*15));
+                }
+            }
+        };
+        sweptWing(107,-1,27,112,35,27);
         ui.pill(58,103,135,22,10,body);
         stroke(42,104,79,104,3,body);stroke(44,106,65,112,3,body);
         ui.pill(175,110,24,13,6,body);ui.pill(177,108,12,4,2,window);
         for(int x=78;x<169;x+=6)ui.pill(x,110,3,4,1,window);
-        for(int i=0;i<25;i++)stroke(108+i,119,70+i/2,144,2,wing);
+        sweptWing(119,1,27,108,39,26);
         ui.pill(123,124,27,11,5,body);ui.pill(144,125,5,9,2,window);
         stroke(70,144,65,139,2,wing);
     }
@@ -120,6 +141,9 @@ void illustration(){
 void draw(){
     beginScreen();
     ui.text(11,5,plane.id,stale()?radar::amber:mint,2,159);
+    int right=16+ui.widthOf(plane.id,2);
+    if(*trip.airline&&right<125)
+        ui.text(right,8,fit(trip.airline,158-right,1).c_str(),muted,1,158);
     String registration=photo&&*photo->registration?photo->registration:*plane.registration?plane.registration:plane.hex;
     String model=photo&&*photo->model?photo->model:plane.type;
     ui.text(11,27,fit(registration+"   "+model,146,1).c_str(),radar::cyan,1,159);
@@ -221,9 +245,11 @@ void received(feeds::Result *f){
     }else{
         pending=busy=false;
         loaded=millis();
+        if(f->trip.available)trip=f->trip;
         if(f->photoReady||*f->registration||*f->model)photo=f;
         else feeds::release(f);
     }
     if(screen()==Screen::Aircraft)draw();
+    else if(screen()==Screen::Route)drawRoute();
 }
 }

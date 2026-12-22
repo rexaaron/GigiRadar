@@ -1,5 +1,7 @@
 #pragma once
 #include "inter.h"
+#include "icons.h"
+#include "runways.h"
 #include "airport_font.h"
 #include <cmath>
 #include <vector>
@@ -8,6 +10,7 @@
 #include <initializer_list>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 
 // All dimensions are native display pixels. The RGB565 surface provides readPixel and drawPixel.
 namespace radar {
@@ -21,37 +24,76 @@ struct Plane {
 constexpr int width=240,height=320,top=40,mapH=184,mapEnd=top+mapH,navY=272;
 constexpr int centerY=top+mapH/2, mapPixels=width*mapH;
 constexpr int trafficRadius=156;
-static bool isLight=false;
+struct Rect {
+    int x,y,w,h;
+    bool overlaps(Rect b)const{
+        return w&&b.w&&x<b.x+b.w&&x+w>b.x&&y<b.y+b.h&&y+h>b.y;
+    }
+    bool contains(int px,int py,int margin=0)const{
+        return w&&px>=x-margin&&px<x+w+margin&&py>=y-margin&&py<y+h+margin;
+    }
+};
+struct AirportPin {
+    double lat,lon;
+    char code[5];
+    int x,y;
+    Rect label;
+    Rect symbol()const{return {x-10,y-10,20,20};}
+};
+struct AirportPins {
+    AirportPin items[5];
+    int count=0;
+    bool overlaps(Rect rect)const{
+        for(int i=0;i<count;i++)
+            if(items[i].symbol().overlaps(rect)||items[i].label.overlaps(rect))return true;
+        return false;
+    }
+    const AirportPin *hit(int x,int y)const{
+        // Prefer visible pixels to another pin's touch padding.
+        for(int margin:{0,5})for(int i=0;i<count;i++)
+            if(items[i].symbol().contains(x,y,margin)||items[i].label.contains(x,y,margin))return &items[i];
+        return nullptr;
+    }
+};
+static bool isLight=false,watchStyle=false;
 constexpr uint16_t rgb(int r,int g,int b){return ((r&248)<<8)|((g&252)<<3)|(b>>3);}
-static uint16_t bg=rgb(5,14,22), panel=rgb(16,33,44), line=rgb(32,55,66),
-    ink=rgb(238,248,255),dim=rgb(154,180,195),green=rgb(64,255,158),
-    tint=rgb(9,53,45),amber=rgb(255,195,74),cyan=rgb(78,212,255);
-static uint16_t colors[]={amber,cyan,0xf4ff,0xdedc};
-inline void theme(bool light){
-    isLight=light;
-    bg=light?rgb(239,245,248):rgb(5,14,22);
-    panel=light?rgb(217,230,236):rgb(16,33,44);
-    line=light?rgb(185,204,212):rgb(32,55,66);
-    ink=light?rgb(10,31,45):rgb(238,248,255);
-    dim=light?rgb(61,84,100):rgb(154,180,195);
-    green=light?rgb(0,100,66):rgb(64,255,158);
-    tint=light?rgb(186,239,214):rgb(9,53,45);
-    amber=light?rgb(163,68,0):rgb(255,195,74);
-    cyan=light?rgb(0,85,155):rgb(78,212,255);
-    colors[0]=amber;colors[1]=cyan;colors[2]=light?0x9092:0xf4ff;colors[3]=light?0x31a7:0xdedc;
+constexpr uint16_t color(unsigned c){return rgb(c>>16,(c>>8)&255,c&255);}
+inline uint16_t blend(uint16_t a,uint16_t b,int opacity){
+    int inv=15-opacity;
+    auto chan=[&](int shift,int mask){
+        return (((a>>shift&mask)*inv+(b>>shift&mask)*opacity+7)/15)<<shift;
+    };
+    return chan(11,31)|chan(5,63)|chan(0,31);
+}
+static uint16_t bg,panel,line,ink,dim,green,tint,amber,cyan,airportInk,colors[4];
+inline void theme(bool light,bool watch=false){
+    isLight=light;watchStyle=watch;
+    bg=light?color(watch?0xf2f2f7:0xffffff):0;
+    ink=light?color(0x111115):0xffff;
+    line=color(light?0xd9dadf:0x303030);
+    dim=color(light?0x53545a:0xababab);
+    green=color(light?0x007537:0x38ec73);
+    panel=color(light?(watch?0xffffff:0xeff0f4):(watch?0x202020:0x151515));
+    tint=blend(bg,green,watch?2:3);
+    amber=color(light?0xad4900:0xffba57);
+    cyan=color(light?0x005fbd:0x66ccff);
+    airportInk=color(light?0x5315d5:0x9f70ff);
+    colors[0]=amber;colors[1]=cyan;colors[2]=color(light?0x863bba:0xd9a6ff);colors[3]=dim;
 }
 constexpr const char *names[]={"Airliner","General","Heli","Other"};
 
 // Recolor the basemap before compositing radar so precipitation keeps its color.
 inline uint16_t chart(int r,int g,int b,bool light=false){
-    if(light)return rgb((r*3+239)/4,(g*3+245)/4,(b*3+248)/4);
-    int shade=(255-((r+2*g+b)>>2))*59/255;
-    if(b>r+22 && g>r+14 && b>=g)return rgb(6,23,37);
-    if(g>r+10 && g>b+7){
-        int leaf=std::min(12,(g-r)/3);
-        return rgb(17+shade/2,53+shade/2+leaf,52+shade/2+leaf/2);
+    bool water=b>r+22&&g>r+14&&b>=g;
+    int lum=(r+2*g+b)/4;
+    if(light){
+        int neutral=water?200:245-(255-lum)*2/3;
+        return blend(rgb((r*3+239)/4,(g*3+245)/4,(b*3+248)/4),
+                     rgb(neutral,neutral,neutral),water?5:9);
     }
-    return rgb(22+shade,44+shade,56+shade);
+    int value=water?5:std::min(106,25+(255-lum)*36/100);
+    if(g>r+9&&g>b+7)value-=6;
+    return rgb(value,value,value);
 }
 
 template<class Surface>
@@ -60,28 +102,36 @@ struct Radar {
     void box(int x,int y,int w,int h,uint16_t color) {
         for(int j=std::max(0,y);j<std::min(height,y+h);j++) for(int i=std::max(0,x);i<std::min(width,x+w);i++) s.drawPixel(i,j,color);
     }
-    static uint16_t mix(uint16_t a,uint16_t b,int opacity){
-        int inv=15-opacity;
-        auto chan=[&](int shift,int mask){
-            return (((a>>shift&mask)*inv+(b>>shift&mask)*opacity+7)/15)<<shift;
-        };
-        return chan(11,31)|chan(5,63)|chan(0,31);
+    static uint16_t mix(uint16_t a,uint16_t b,int opacity){return blend(a,b,opacity);}
+    void shadePixel(int x,int y,uint16_t c,int a){
+        if(a<=0||x<0||x>=width||y<0||y>=height)return;
+        s.drawPixel(x,y,a>=15?c:mix(s.readPixel(x,y),c,a));
     }
     void pill(int x,int y,int w,int h,int radius,uint16_t color){
+        radius=std::min(radius,std::min(w,h)/2);
         for(int j=0;j<h;j++){
-            int d=radius-1-std::min(j,h-1-j);
-            int pad=d<=0?0:radius-int(sqrtf(radius*radius-d*d)+.5f);
+            float d=radius-.5f-std::min(j,h-1-j);
+            float inset=d<=0?0:radius-sqrtf(radius*radius-d*d);
+            int pad=int(ceilf(inset));
             box(x+pad,y+j,w-2*pad,1,color);
+            if(pad){
+                int alpha=lroundf(15*(pad-inset));
+                shadePixel(x+pad-1,y+j,color,alpha);
+                shadePixel(x+w-pad,y+j,color,alpha);
+            }
         }
     }
     void circle(int x,int y,int r,uint16_t color,bool fill=false){
         for(int j=-r;j<=r;j++)for(int i=-r;i<=r;i++){
             int d=i*i+j*j;
-            if(d<=r*r && (fill||d>(r-2)*(r-2)))box(x+i,y+j,1,1,color);
+            if(d>r*r+r)continue;
+            int alpha=8+(r*r-d)*15/(2*r);
+            if(!fill&&r>2)alpha=std::min(alpha,8+(d-(r-2)*(r-2))*15/(2*r-4));
+            shadePixel(x+i,y+j,color,alpha);
         }
     }
     static const inter::Glyph *fontFor(int scale){
-        return scale==4?inter::title:scale==3?inter::medium:scale==2?inter::large:inter::small;
+        return scale==0?inter::credit:scale==4?inter::title:scale==3?inter::medium:scale==2?inter::large:inter::small;
     }
     static int widthOf(const char *str,int scale=1){
         const auto *font=fontFor(scale);
@@ -89,7 +139,7 @@ struct Radar {
         for(;*str;str++)if((unsigned char)*str>=32 && (unsigned char)*str<=127)w+=font[*str-32].advance;
         return w;
     }
-    static int fontHeight(int scale){return scale==4?16:scale==3?10:scale==2?13:9;}
+    static int fontHeight(int scale){return scale==0?7:scale==4?16:scale==3?10:scale==2?13:9;}
     static int fitSize(const char *str,int scale,int available){
         while(scale>1&&widthOf(str,scale)>available)scale=scale==4?2:scale==2?3:1;
         return scale;
@@ -102,7 +152,7 @@ struct Radar {
         int baseline=y+fontHeight(scale);
         scale=fitSize(str,scale,limit-x);
         const auto *font=fontFor(scale);
-        const auto *bits=scale==4?inter::titleBits:scale==3?inter::mediumBits:scale==2?inter::largeBits:inter::smallBits;
+        const auto *bits=scale==0?inter::creditBits:scale==4?inter::titleBits:scale==3?inter::mediumBits:scale==2?inter::largeBits:inter::smallBits;
         for(;*str;str++){
             if((unsigned char)*str<32 || (unsigned char)*str>127) continue;
             const auto &g=font[*str-32];
@@ -138,19 +188,22 @@ struct Radar {
         float rad=p.heading*.017453293f,cs=cosf(rad),sn=sinf(rad);
         // Sample the rotated outline at subpixel offsets to preserve thin wings.
         uint8_t mask[23][23]{};
-        for(int y=-9;y<=9;y++) for(int x=-9;x<=9;x++){
+        // A 4x4 sample grid covers all 16 alpha levels. Skip empty corners.
+        for(int y=-8;y<=8;y++) for(int x=-8;x<=8;x++){
+            if(x*x+y*y>81)continue;
             int hits=0;
-            for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
-                float u=x+i/3.f,v=y+j/3.f;
-                hits+=silhouette(p.kind,u*cs+v*sn,v*cs-u*sn);
+            float u=(x-.375f)*cs+(y-.375f)*sn,v=(y-.375f)*cs-(x-.375f)*sn;
+            for(int j=0;j<4;j++,u+=sn*.25f,v+=cs*.25f){
+                float a=u,b=v;
+                for(int i=0;i<4;i++,a+=cs*.25f,b-=sn*.25f)hits+=silhouette(p.kind,a,b);
             }
-            mask[y+11][x+11]=(15*hits+4)/9;
+            mask[y+11][x+11]=(15*hits+8)/16;
         }
         for(int y=-13;y<=13;y++) for(int x=-13;x<=13;x++){
             int px=p.x+x,py=p.y+y;
             if(py<top || py>=mapEnd || px<0 || px>=width) continue;
             int r=x*x+y*y;
-            bool badge=selected && r<=165;
+            bool badge=selected && r<=180;
             int fill=0,edge=0;
             if(abs(x)<=10 && abs(y)<=10){
                 const auto &m=mask[y+11];
@@ -158,45 +211,21 @@ struct Radar {
                 edge=std::max({int(m[x+10]),int(m[x+12]),int(mask[y+10][x+11]),int(mask[y+12][x+11])});
             }
             if(!badge && !fill && !edge) continue;
-            uint16_t base=badge?(r>=115 && r<=145?green:bg):s.readPixel(px,py);
+            uint16_t base=s.readPixel(px,py);
+            if(badge){
+                // Blend the selected aircraft's ring at both edges.
+                int a=std::min(15,std::max(0,(285-abs(10*r-1290))/16));
+                base=mix(base,mix(bg,green,a),std::min(15,(180-r)*3/5));
+            }
             s.drawPixel(px,py,mix(mix(base,bg,edge),selected?green:colors[p.kind],fill));
         }
     }
-    // Small single-colour weather pictograms in a 20px square.
     void icon(int x,int y,int type,uint16_t c){
-        auto stroke=[&](int a,int b,int u,int v){
-            int n=std::max(abs(u-a),abs(v-b));
-            for(int i=0;i<=n;i++)box(x+a+(u-a)*i/n,y+b+(v-b)*i/n,2,2,c);
-        };
-        auto ring=[&](int cx,int cy,int r,uint16_t col){
-            for(int j=-r;j<=r;j++)for(int i=-r;i<=r;i++){
-                int d=i*i+j*j;
-                if(d<=r*r && d>=(r-2)*(r-2))s.drawPixel(x+cx+i,y+cy+j,col);
-            }
-        };
-        switch(type){
-        case 0:
-            stroke(0,6,9,6);stroke(9,6,11,4);stroke(11,4,9,2);stroke(9,2,7,2);
-            stroke(2,10,16,10);stroke(16,10,18,8);stroke(18,8,16,6);
-            stroke(0,14,10,14);stroke(10,14,12,16);stroke(12,16,10,18);break;
-        case 1:
-            for(int i=0;i<19;i++){
-                int h=roundf(6*sinf(i*.174533f));
-                box(x+i,y+9-h,2,2,c);box(x+i,y+9+h,2,2,c);
-            }
-            ring(10,10,3,c);break;
-        case 2:
-            ring(9,14,4,c);stroke(6,11,6,2);stroke(11,11,11,2);stroke(7,1,10,1);
-            stroke(14,4,17,4);stroke(14,8,16,8);break;
-        case 3:
-            stroke(9,1,3,11);stroke(9,1,15,11);stroke(3,11,4,15);stroke(4,15,8,18);
-            stroke(8,18,11,18);stroke(11,18,15,15);stroke(15,15,15,11);stroke(7,12,8,14);break;
-        case 4:
-            ring(10,10,9,c);stroke(9,10,14,5);stroke(4,10,5,10);stroke(9,4,9,5);
-            stroke(14,10,15,10);stroke(7,14,12,14);break;
-        case 5:
-            ring(5,11,4,c);ring(10,8,6,c);ring(15,11,4,c);
-            box(x+5,y+9,11,5,bg);box(x+7,y+6,6,5,bg);stroke(5,14,15,14);break;
+        const auto *mask=icons::masks[type];
+        for(int j=0;j<20;j++)for(int i=0;i<20;i++){
+            int k=j*20+i;
+            int a=(mask[k/2]>>((k&1)?0:4))&15;
+            if(a)s.drawPixel(x+i,y+j,mix(s.readPixel(x+i,y+j),c,a));
         }
     }
     using Lines=std::vector<std::string>;
@@ -205,13 +234,13 @@ struct Radar {
         std::string line,word;
         auto push=[&](){if(!line.empty()) lines.push_back(line); line.clear();};
         for(char c:message+" "){
-            if(c!=' '){word+=c;continue;}
+            if(c!=' '&&c!='\n'&&c!='\r'){word+=c;continue;}
             if(word.empty())continue;
-            if(widthOf((line+" "+word).c_str())>218 || word.rfind("FM",0)==0 ||
+            if(widthOf((line+" "+word).c_str(),3)>218 || word.rfind("FM",0)==0 ||
                word=="TEMPO" || word=="BECMG" || word.rfind("PROB",0)==0) push();
             if(!line.empty())line+=' ';
             for(char letter:word){
-                if(widthOf((line+letter).c_str())>218)push();
+                if(widthOf((line+letter).c_str(),3)>218)push();
                 line+=letter;
             }
             word.clear();
@@ -225,11 +254,6 @@ struct Radar {
         int r=std::min(radius,std::min(w,h)/2);
         for(int j=0;j<h;++j){
             int d=std::max(0,r-1-std::min(j,h-1-j));
-            // Vary the tint per channel to retain a smooth gradient in RGB565.
-            int gloss=16*(h-j)*(h-j)/(h*h);
-            if(isLight)gloss/=2;
-            uint16_t face=rgb(std::min(255,int((base>>11)*8)+gloss),
-                std::min(255,int((base>>5&63)*4)+gloss),std::min(255,int((base&31)*8)+gloss+gloss/4));
             for(int i=0;i<w;++i){
                 int dx=std::max(0,r-1-std::min(i,w-1-i));
                 int cover=15,edge=(!j||j==h-1||!i||i==w-1)?15:0;
@@ -240,8 +264,26 @@ struct Radar {
                     edge=std::min(15,std::max(0,int((1.5f-distance)*15)));
                 }
                 auto under=s.readPixel(x+i,y+j);
-                auto c=mix(under,face,opacity);
-                int highlight=(isLight?4:2)+3*(h-j)/h;
+                // Small diagonal falloff, quantized at the panel's native depth.
+                int q=70*j/h+30*i/w;
+                static constexpr int matrix[]={0,4,1,5,6,2,7,3};
+                int noise=matrix[(j%2)*4+i%4]-3;
+                int lift=(isLight?8:17)-(isLight?18:23)*q/100;
+                int glow=watchStyle?0:(100-q)*(100-q)/440;
+                auto clip=[](int v){return std::max(0,std::min(255,v));};
+                int red=(base>>11)*255/31,g=(base>>5&63)*255/63,b=(base&31)*255/31;
+                if(base==green){
+                    red+=22-q/3;g+=14-28*q/100;b+=24-42*q/100;
+                    lift=0;glow=0;
+                    if(isLight)g-=4;
+                }
+                if(base!=panel&&base!=tint)glow=0;
+                auto coat=rgb(clip(red+lift+noise-(isLight?glow:0)),
+                         clip(g+lift+noise/2+(isLight?0:glow)),
+                         clip(b+lift+noise+glow/3));
+                auto c=mix(under,coat,opacity);
+
+                int highlight=(isLight?3:2)*(h-j)/h;
                 if(edge)c=mix(c,isLight?line:0xffff,(edge*highlight+7)/15);
                 s.drawPixel(x+i,y+j,mix(under,c,cover));
             }
@@ -254,7 +296,7 @@ struct Radar {
         int width=0;
         for(auto p=code;*p;++p){
             int n=index(*p);
-            if(n<0){centered(cx,cy,code,cyan,large?4:2,large?58:100);return;}
+            if(n<0){centered(cx,cy,code,airportInk,large?4:2,large?58:100);return;}
             width+=glyphs[n].advance;
         }
         const int room=large?56:100;
@@ -267,14 +309,14 @@ struct Radar {
                 int a=(bits[k/2]>>((k&1)?0:4))&15;
                 int px=x+g.x+i,py=baseline+g.y+j;
                 if(a&&px>=0&&px<240&&py>=0&&py<320)
-                    s.drawPixel(px,py,mix(s.readPixel(px,py),cyan,a));
+                    s.drawPixel(px,py,mix(s.readPixel(px,py),airportInk,a));
             }
             x+=g.advance*room/scale;
         }
     }
     void button(int x,int y,int w,int h,const char *label,bool active=false,int size=3){
-        glass(x+3,y+3,w-6,h-6,std::min(16,(h-6)/2),active?green:panel);
-        centered(x+w/2,y+h/2,label,active?bg:ink,size,w-13);
+        glass(x+3,y+3,w-6,h-6,(h-6)/2,active?(watchStyle?green:tint):panel,15);
+        centered(x+w/2,y+h/2,label,active?(watchStyle?bg:green):ink,size,w-13);
     }
     void caret(int x,int y,uint16_t color,bool down){
         for(int i=0;i<5;i++){
@@ -318,59 +360,41 @@ struct Radar {
         for(int i=0;i<3;i++){
             int x=i*80+40,y=navY+16;
             auto color=i==tab?green:dim;
-            if(i==tab){
-                glass(x-37,navY+2,74,44,17,tint);
-                pill(x-14,navY,28,2,1,green);
-            }
+            if(i==tab)glass(x-37,navY+2,74,44,19,watchStyle?panel:tint,15);
             if(i==0)scope(x,y,color);
-            else if(i==1){
-                icon(x-10,y-11,5,color);
-                for(int k=-5;k<=5;k+=5)box(x+k,y+7,2,3,color);
-            }else for(int k=-1;k<=1;k++){
-                box(x-10,y+6*k,20,2,color);
-                pill(x+(k? -7:2),y+6*k-2,6,6,2,color);
-            }
+            else icon(x-10,y-10,i==1?icons::rain:icons::settings,color);
             centered(x,navY+35,titles[i],color);
         }
     }
     void airportTitle(const char *code){
         airportCode(34,20,code);
-        caret(68,20,cyan,true);
+        caret(68,20,airportInk,true);
     }
     static uint16_t flightColor(const std::string &cat){
         if(cat=="VFR")return green;
-        if(cat=="MVFR")return isLight?rgb(17,83,183):rgb(82,176,255);
-        if(cat=="IFR")return isLight?rgb(183,23,43):rgb(255,97,103);
-        if(cat=="LIFR")return isLight?rgb(147,19,143):rgb(255,125,236);
+        if(cat=="MVFR")return isLight?rgb(0,81,197):rgb(64,160,255);
+        if(cat=="IFR")return isLight?rgb(196,15,37):rgb(255,74,73);
+        if(cat=="LIFR")return isLight?rgb(164,10,140):rgb(255,96,226);
         return dim;
     }
     void header(const char *airport,const char *wx,int zoom){
-        glass(3,3,73,34,15,panel,12);
+        glass(3,3,73,34,15,panel,13);
         airportTitle(airport);
         for(int i=0;i<2;i++){
             int cx=97+42*i;
-            glass(cx-18,3,36,34,16,panel,12);
+            glass(cx-18,3,36,34,17,panel,15);
             uint16_t c=(i?zoom>=14:zoom<=7)?dim:green;
             box(cx-7,19,15,3,c);
             if(i)box(cx-1,13,3,15,c);
         }
         bool enabled=*wx;
         auto color=flightColor(wx);
-        glass(162,3,75,34,16,enabled?mix(panel,color,3):panel,13);
+        glass(162,3,75,34,16,enabled?mix(bg,color,3):panel,15);
         centered(199,20,enabled?wx:"WX",color,2,70);
     }
-    // Diffuse the nearest map edge behind the floating controls.
     void backdrop(){
-        for(int x=0;x<240;x+=4){
-            uint16_t north=bg,south=bg;
-            for(int i=0;i<6;i++){
-                int u=std::max(0,std::min(239,x+3*i-7));
-                north=mix(north,s.readPixel(u,top+2*i),5);
-                south=mix(south,s.readPixel(u,mapEnd-1-2*i),5);
-            }
-            box(x,0,4,top,mix(bg,north,10));
-            box(x,mapEnd,4,navY-mapEnd,mix(bg,south,10));
-        }
+        box(0,0,width,top,bg);
+        box(0,mapEnd,width,navY-mapEnd,bg);
     }
     void grid(){
         // Subtle range rings sit underneath the aircraft.
@@ -387,23 +411,58 @@ struct Radar {
         }
         for(int a:{-8,3}){box(120+a,centerY,6,1,green);box(120,centerY+a,1,6,green);}
     }
+    void drawAirports(AirportPins &pins,const Plane *planes,int count,Rect status){
+        // Use the same rectangles for drawing, collision checks and touch.
+        int kept=0;
+        for(int i=0;i<pins.count;i++){
+            auto &p=pins.items[i];
+            if(status.overlaps(p.symbol()))continue;
+            p.label={};
+            pins.items[kept++]=p;
+        }
+        pins.count=kept;
+        for(int i=0;i<pins.count;i++){
+            auto &p=pins.items[i];
+            int w=widthOf(p.code)+10;
+            for(Rect r: {Rect{p.x+12,p.y-10,w,20},Rect{p.x-w-12,p.y-10,w,20},
+                         Rect{p.x-w/2,p.y+12,w,20},Rect{p.x-w/2,p.y-32,w,20}}){
+                if(r.x<2||r.x+w>width-2||r.y<top+2||r.y+20>mapEnd-11)continue;
+                Rect padded{r.x-1,r.y-1,w+2,22};
+                if(status.overlaps(padded)||pins.overlaps(padded))continue;
+                bool occupied=false;
+                for(int j=0;j<count;j++)if(padded.contains(planes[j].x,planes[j].y,10)){occupied=true;break;}
+                if(occupied)continue;
+                p.label=r;
+                glass(r.x,r.y,w,20,8,bg,14);
+                centered(r.x+w/2,r.y+10,p.code,airportInk);
+                break;
+            }
+            glass(p.x-10,p.y-10,20,20,10,bg,15);
+            icon(p.x-10,p.y-10,icons::airport,airportInk);
+        }
+    }
     void draw(const char *airport,const Plane *planes,int count,int selected,bool live,
-              const char *weather,bool mapped,int zoom=8,bool mapping=false,bool searching=false,bool limited=false,const char *credit="") {
+              const char *weather,bool mapped,int zoom=8,bool mapping=false,bool searching=false,bool limited=false,
+              const char *credit="",const char *echo="",AirportPins *pins=nullptr) {
         backdrop();grid();
         header(airport,weather,zoom);
         if(*credit){
-            int w=std::min(width,widthOf(credit)+10);
-            glass(width-w,mapEnd-14,w,14,4,bg,12);
-            text(width-w+5,mapEnd-12,credit,dim);
+            int w=std::min(width,widthOf(credit,0)+4);
+            glass(width-w,mapEnd-10,w,10,3,bg,12);
+            text(width-w+2,mapEnd-10,credit,dim,0);
         }
         char status[28];
         if(limited)snprintf(status,sizeof status,"ADS-B PAUSED");
         else if(count&&!live)snprintf(status,sizeof status,"%d AC  /  CACHED",count);
         else snprintf(status,sizeof status,"%d AC  /  Z%d",count,zoom);
-        const int sw=widthOf(status)+22;
+        const char *wxStatus=!*echo?"":!strcmp(echo,"CLEAR")?"No echo":!strcmp(echo,"RAIN")?"Rain":
+            !strcmp(echo,"N/A")?"WX N/A":!strcmp(echo,"STALE")?"WX old":"WX ...";
+        int tw=widthOf(status)+22;
+        const int sw=tw+(*wxStatus?widthOf(wxStatus)+9:0);
         int sx=5,sy=top+5,best=10000;
         for(int y:{top+5,mapEnd-(*credit?39:25)})for(int x:{5,width-sw-5}){
             int score=0;
+            if(pins&&pins->overlaps({x,y,sw,20}))score+=100;
             for(int i=0;i<count;i++)if(planes[i].x>=x-13&&planes[i].x<x+sw+13&&planes[i].y>=y-13&&planes[i].y<y+33)
                 score+=i==selected?300:1;
             if(score<best){best=score;sx=x;sy=y;}
@@ -413,9 +472,14 @@ struct Radar {
             glass(sx,sy,sw,20,10,bg,12);
             circle(sx+9,sy+10,3,live?green:amber,true);
             text(sx+16,sy+5,status,live?ink:amber);
+            if(*wxStatus){
+                box(sx+tw,sy+4,1,12,line);
+                text(sx+tw+5,sy+5,wxStatus,(!strcmp(echo,"N/A")||!strcmp(echo,"STALE"))?amber:cyan);
+            }
         };
-        glass(3,mapEnd+1,234,navY-mapEnd-2,15,panel,13);
+        glass(3,mapEnd+1,234,navY-mapEnd-2,15,panel,15);
         nav(0);
+        if(pins)drawAirports(*pins,planes,count,{sx,sy,sw,20});
         if(!count){
             badge();
             centered(120,239,limited?"Traffic rate limited":searching?"Loading aircraft":live?"No aircraft in view":"Traffic unavailable",ink,2);
@@ -430,11 +494,14 @@ struct Radar {
         for(int y:{p.y-34,p.y+16}){
             if(y<top||y+18>mapEnd)continue;
             bool occupied=y<sy+20&&y+18>sy&&left+w>sx&&left<sx+sw;
+            if(pins&&pins->overlaps({left,y,w,18}))occupied=true;
             for(int i=0;i<count;i++)if(i!=selected&&planes[i].x>=left-9&&planes[i].x<left+w+9&&
                 planes[i].y>=y-9&&planes[i].y<y+27)occupied=true;
-            if(!occupied){pill(left,y,w,18,5,green);text(left+5,y+5,p.id,bg);break;}
+            if(!occupied){glass(left,y,w,18,7,green,15);text(left+5,y+5,p.id,bg);break;}
         }
-        text(11,231,p.id,green,2,106);
+        glass(7,227,99,23,10,tint,15);
+        text(12,231,p.id,green,2,91);
+        caret(97,238,green,false);
         text(11,252,p.type,ink,1,56);
         text(55,252,names[p.kind],colors[p.kind],1,108);
         box(109,233,1,30,line);
@@ -442,34 +509,104 @@ struct Radar {
         char buf[16];
         snprintf(buf,sizeof buf,"%d",p.altitude);text(117,250,p.altitude==-1?"--":buf,ink,2,175);
         snprintf(buf,sizeof buf,"%d",p.speed);text(177,250,p.speed<0?"--":buf,ink,2,220);
-        caret(225,247,green,false);
+
     }
-    int reports(const char *station,int page,const std::string data[17]){
+    void runwayPage(const Airfield &field,int index,const std::string data[17]){
+        text(92,12,"Runways",green,2);
+        text(92,29,data[0].c_str(),dim);
+        const int cx=77,cy=131;
+        circle(cx,cy,69,panel,true);
+        for(int i=0;i<36;i++){
+            float a=i*.174532925f;
+            int r=i%3?65:64;
+            circle(cx+lroundf(r*sinf(a)),cy-lroundf(r*cosf(a)),i%3?1:2,i%3?line:dim,true);
+        }
+        centered(cx,51,"N",ink,3);
+        bool fresh=data[0].rfind("OBS ",0)==0;
+        if(field.count){
+            index%=field.count;
+            const auto &strip=field.strips[index];
+            float a=strip.bearing*.017453293f,u=sinf(a),v=-cosf(a);
+            for(int y=-44;y<=44;y++)for(int x=-44;x<=44;x++){
+                float along=fabsf(x*u+y*v),cross=fabsf(x*v-y*u);
+                if(along>38.5f||cross>6.5f)continue;
+                auto cover=[](float d){return std::max(0,std::min(15,int((d+.5f)*15)));};
+                int stripe=std::max(cover(cross-5),cover(along-35));
+                if(int(along)%9<5)stripe=std::max(stripe,cover(.85f-cross));
+                auto color=mix(mix(panel,dim,6),ink,stripe);
+                box(cx+x,cy+y,1,1,mix(panel,color,cover(std::min(38-along,6-cross))));
+            }
+            for(int i=0;i<2;i++){
+                int r=i?51:-51,x=cx+lroundf(r*u),y=cy+lroundf(r*v);
+                pill(x-15,y-9,30,18,5,bg);
+                centered(x,y,strip.ends[i],green,3,30);
+            }
+            char buf[32];
+            snprintf(buf,sizeof buf,"RWY %d/%d",index+1,field.count);
+            glass(150,47,87,42,12,tint);
+            centered(193,59,buf,green,1);
+            snprintf(buf,sizeof buf,"%03d/%03d T",strip.bearing,(strip.bearing+180)%360);
+            centered(193,76,buf,ink,3,81);
+            if(field.count>1)caret(229,59,green,false);
+        }else centered(193,69,field.loaded?"No RWY data":"RWY N/A",dim,1,84);
+        centered(193,107,"Wind from",cyan,3);
+        const auto &wind=data[6];
+        auto split=wind.find(' ');
+        centered(193,127,wind.substr(0,split).c_str(),fresh?cyan:dim,2,85);
+        if(split!=std::string::npos)centered(193,144,wind.substr(split+1).c_str(),ink,3,84);
+        if(fresh&&wind.size()>=4&&wind[3]=='\177'&&wind.find_first_not_of("0123456789")==3){
+            int degrees=atoi(wind.c_str());
+            if(degrees>0&&degrees<=360){
+                float a=degrees*.017453293f,u=sinf(a),v=-cosf(a);
+                // The shaft starts upwind. The arrowhead points downwind.
+                for(int y=-38;y<=38;y++)for(int x=-38;x<=38;x++){
+                    float along=x*u+y*v,cross=fabsf(x*v-y*u);
+                    if(along< -10||along>35)continue;
+                    float edge=along<3?(along+10)*.65f:1.6f;
+                    if(cross>edge+1.5f)continue;
+                    int alpha=std::max(0,std::min(15,int((edge+.5f-cross)*15)));
+                    int outline=std::min(15,int((edge+1.5f-cross)*15));
+                    auto base=s.readPixel(cx+x,cy+y);
+                    s.drawPixel(cx+x,cy+y,mix(mix(base,bg,outline),cyan,alpha));
+                }
+            }
+        }
+        auto active=fresh?field.inUse(data[1]):"";
+        if(!active.empty()){
+            centered(193,172,"In use",dim,3);
+            centered(193,190,active.c_str(),green,3,86);
+        }
+        centered(77,211,field.count>1?"Tap for next runway":"True north up",dim);
+    }
+    int reports(const char *station,int page,const std::string data[17],const Airfield &field={},int index=0,bool atAirport=false){
         auto obs=wrap(data[1]),taf=wrap(data[3]);
-        int pages=1+std::max({1,int((obs.size()+2)/3),int((taf.size()+4)/5)});
+        int metarPages=(obs.size()+2)/3,tafPages=(taf.size()+4)/5;
+        int pages=2+std::max({1,metarPages,tafPages});
         if(!data[12].empty())pages++;
         page=std::min(page,pages-1);
         box(0,0,width,height,bg);airportTitle(station);
         if(!page){
-            text(92,11,"METAR",green,3);
-            text(92,27,data[0].c_str(),data[0].rfind("OBS",0)==0?dim:amber);
+            centered(125,12,"METAR",green,3);
+            bool fresh=data[0].rfind("OBS ",0)==0;
+            centered(125,29,data[0].c_str()+(fresh?4:0),fresh?dim:amber,1,100);
+            if(!data[12].empty())button(177,1,62,40,"Local",false,3);
             uint16_t cat=flightColor(data[4]);
-            pill(7,46,226,32,8,panel);
-            text(14,56,data[4].c_str(),cat,2,69);
+            glass(7,46,226,32,12,panel,15);
+            pill(10,49,56,26,10,mix(bg,cat,2));centered(38,62,data[4].c_str(),cat,2,53);
             centered(148,62,data[5].c_str(),ink,3,158);
-            const char *labels[]={"Wind","Visibility","Temperature","Dew point","Altimeter","Ceiling"};
-            box(119,87,1,128,line);
+            const char *labels[]={"Wind","Visibility","Temp","Dew point","Altimeter","Ceiling"};
             for(int i=0;i<6;i++){
                 int x=8+119*(i%2),y=84+46*(i/2);
-                if(i>1)box(x,y-2,105,1,line);
-                icon(x,y,i,i==2?amber:i==3?cyan:green);
+                icon(x,y,i,i==2?amber:i==0||i==3?cyan:green);
                 text(x+24,y+6,labels[i],dim,1,x+110);
                 text(x+1,y+23,data[6+i].c_str(),ink,2,x+109);
             }
+        }else if(page==1){
+            runwayPage(field,index,data);
         }else if(!data[12].empty()&&page==pages-1){
             text(104,16,"Open-Meteo",green,3);
             glass(6,46,228,38,12,panel);
-            text(16,60,"Map center",ink,3);
+            text(16,60,atAirport?station:"Map center",ink,3);
             text(220-widthOf(data[12].c_str()),61,data[12].c_str(),cyan);
             const char *labels[]={"Temperature","Humidity","Precipitation","Cloud cover"};
             for(int i=0;i<4;i++){
@@ -478,21 +615,28 @@ struct Radar {
                 text(x,y+20,data[13+i].c_str(),ink,2,x+105);
             }
         }else{
-            text(100,16,"METAR / TAF",green,3);
-            auto section=[&](int y,const char *label,const std::string &status,const Lines &lines,int rows){
-                pill(6,y,228,21,5,panel);
-                text(11,y+6,label,green);
+            centered(124,19,"Reports",ink,3);
+            char count[16];snprintf(count,sizeof count,"%d/%d",page-1,std::max({1,metarPages,tafPages}));
+            if(metarPages>1||tafPages>1){
+                glass(172,3,65,34,14,tint);
+                centered(198,20,count,green,3,44);
+                caret(225,20,green,false);
+            }
+            auto section=[&](int y,const char *label,const std::string &status,const Lines &lines,int rows,uint16_t accent){
+                glass(6,y,228,21,7,panel,15);
+                text(11,y+3,label,accent,2);
                 bool valid=status.rfind("OBS",0)==0||status.rfind("ISSUED",0)==0;
                 text(229-widthOf(status.c_str()),y+6,status.c_str(),valid?dim:amber);
-                int start=std::min(page-1,std::max(0,(int(lines.size())-1)/rows))*rows;
-                for(int i=0;i<rows&&i+start<int(lines.size());i++)text(10,y+26+15*i,lines[start+i].c_str(),ink);
+                int start=std::min(page-2,std::max(0,(int(lines.size())-1)/rows))*rows;
+                for(int i=0;i<rows&&i+start<int(lines.size());i++)text(10,y+24+15*i,lines[start+i].c_str(),ink,3);
             };
-            section(43,"METAR",data[0],obs,3);
-            section(116,"TAF",data[2],taf,5);
+            section(41,"METAR",data[0],obs,3,green);
+            section(115,"TAF",data[2],taf,5,cyan);
         }
-        button(4,221,232,44,!page?"View METAR & TAF":!data[12].empty()&&page+2==pages?"Local weather":page+1<pages?"Next report page":"Back to overview",false,3);
-        char count[16];snprintf(count,sizeof count,"%d/%d",page+1,pages);
-        text(195,238,count,green,1,232);
+        bool summary=!page||(!data[12].empty()&&page==pages-1);
+        button(2,221,68,46,"WX",summary,2);
+        button(70,221,68,46,"RWY",page==1,2);
+        button(138,221,100,46,"MET/TAF",!summary&&page!=1,2);
         nav(1);return pages;
     }
 };

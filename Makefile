@@ -22,7 +22,7 @@ browser: .tools/web/firmware.js
 .tools/web/firmware.js: src/main.cpp $(wildcard src/*.h simulator/*.h) scripts/browser.sh lib/lodepng/lodepng.cpp lib/stb/stb_image.h
 	./scripts/browser.sh
 
-.tools/frame: simulator/frame.cpp src/radar.h src/inter.h src/airport_font.h
+.tools/frame: simulator/frame.cpp src/radar.h src/inter.h src/airport_font.h src/icons.h src/runways.h
 	mkdir -p .tools
 	clang++ -std=c++17 -O2 simulator/frame.cpp -o .tools/frame
 

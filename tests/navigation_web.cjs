@@ -6,11 +6,34 @@ const {chromium}=require('playwright-core');
 async function run(browser){
     const page=await browser.newPage({viewport:{width:1080,height:940}});
     const errors=[];
+    const tiles=await page.evaluate(()=>['#cccccc','rgba(45,180,255,0.65)'].map(color=>{
+        const tile=document.createElement('canvas');
+        tile.width=tile.height=256;
+        const ctx=tile.getContext('2d');
+        ctx.fillStyle=color;ctx.fillRect(0,0,256,256);
+        return tile.toDataURL().split(',')[1];
+    }));
+    let lookups=0,stationQueries=0,inspected=false;
     page.on('pageerror',err=>errors.push(err.message));
     await page.route('**/local-airports',route=>route.fulfill({json:[]}));
     await page.route('**/feed?*',async route=>{
         const url=new URL(route.request().url()).searchParams.get('url');
         let data=[];
+        const now=Math.floor(Date.now()/1000);
+        if(url.includes('tile.openstreetmap.org')||url.includes('tilecache.rainviewer.com'))
+            return route.fulfill({body:Buffer.from(tiles[url.includes('rainviewer')?1:0],'base64'),contentType:'image/png'});
+        if(url.includes('api.rainviewer.com'))data={radar:{past:[{time:now,path:'/v2/radar/sample'}]}};
+        if(url.includes('TEST101')||url.includes('/aircraft/'))lookups++;
+        if(url.includes('/stationinfo?')){
+            stationQueries++;
+            data=[{icaoId:'KEWR',iataId:'EWR',lat:40.69,lon:-74.1745,siteType:['METAR','TAF']},
+                  {icaoId:'TEST',lat:40.74,lon:-73.44,siteType:['METAR']}];
+        }
+        if(url.includes('/metar?ids=KEWR'))inspected=true;
+        if(url.includes('/airport?'))data=[{icaoId:'KJFK',runways:[
+            {id:'04L/22R',alignment:31},{id:'13R/31L',alignment:121}]}];
+        if(url.includes('/taf?'))data=[{icaoId:'KJFK',issueTime:'2026-01-01T10:00',validTimeTo:now+3600,
+            rawTAF:'TAF KJFK 011000Z 0112/0218 25015KT P6SM SCT030 TEMPO 0115/0118 3SM RA BKN015'}];
         if(url.includes('nominatim.')){
             data=[{type:'aerodrome',name:'Example airport',lat:'52.31',lon:'4.7683',
                    namedetails:{icao:'EHAM',iata:'AMS'}}];
@@ -19,10 +42,12 @@ async function run(browser){
             {flight:'TEST101',hex:'abcdef',lat:40.6413,lon:-73.7781,t:'A320',track:55,gs:190,alt_baro:8000}
         ]};
         if(url.endsWith('/TEST101.json'))data={callsign:'TEST101',_airports:[
-            {name:'Kennedy',icao:'KJFK',iata:'JFK',lat:40.64,lon:-73.78},
-            {name:'Logan',icao:'KBOS',iata:'BOS',lat:42.36,lon:-71.01}
+            {name:'Kennedy',location:'New York',icao:'KJFK',iata:'JFK',lat:40.64,lon:-73.78},
+            {name:'Logan',location:'Boston',icao:'KBOS',iata:'BOS',lat:42.36,lon:-71.01}
         ]};
-        if(url.includes('/metar?'))data=[{icaoId:'KJFK',obsTime:Math.floor(Date.now()/1000),fltCat:'MVFR'}];
+        if(url.includes('/metar?'))data=[{icaoId:'KJFK',obsTime:now,fltCat:'MVFR',wdir:250,wspd:12,
+            temp:14,dewp:11,altim:1014,visib:4,cover:'BKN',clouds:[{cover:'BKN',base:2200}],
+            rawOb:'KJFK 011200Z 25012KT 4SM BKN022 14/11 A2994'}];
         await route.fulfill({status:200,body:JSON.stringify(data),contentType:'application/json'});
     });
     await page.goto('http://127.0.0.1:8765/');
@@ -43,13 +68,36 @@ async function run(browser){
     await expect('Radar');
     await page.waitForFunction(()=>{
         const pixels=document.querySelector('canvas').getContext('2d').getImageData(115,127,11,11).data;
-        return pixels.some((channel,i)=>i%4===1&&channel===255);
+        return pixels.some((channel,i)=>i%4===1&&channel>=230&&pixels[i-1]<120);
     },null,{timeout:5000});
-    await touch(120,132,'Aircraft');
+    const radarEcho=async visible=>page.waitForFunction(value=>{
+        const p=document.querySelector('canvas').getContext('2d').getImageData(21,143,1,1).data;
+        return value?p[2]>120:p[2]>=32&&p[2]<80;
+    },visible,{timeout:8000});
+    await radarEcho(true);
+    // The marker is part of the firmware framebuffer, not a browser overlay.
+    await page.waitForFunction(()=>{
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(39,111,18,18).data;
+        return pixels.some((channel,i)=>i%4===0&&channel>145&&channel<170&&pixels[i+1]<130&&pixels[i+2]>235);
+    },null,{timeout:8500});
+    const position=await page.locator('#position').textContent();
+    const airport=page.waitForRequest(req=>decodeURIComponent(req.url()).includes('airport?ids=KEWR'),{timeout:8000});
+    await Promise.all([airport,touch(48,120,'Weather')]);
+    assert.ok(inspected);
+    assert.match(await page.locator('#position').textContent(),/^KEWR /);
+    await page.keyboard.press('Escape');
+    await expect('Radar');
+    assert.equal(await page.locator('#position').textContent(),position);
+    assert.equal(stationQueries,1);
+    await touch(120,132,'Radar');
+    await page.waitForTimeout(200);
+    assert.equal(await status.textContent(),'Radar');
+    assert.equal(lookups,0);
+    await touch(46,241,'Aircraft');
     // Let the mock lookup return before pressing the airport row.
     await page.waitForFunction(()=>{
-        const pixels=document.querySelector('canvas').getContext('2d').getImageData(80,231,5,6).data;
-        return pixels.some((channel,i)=>i%4===2&&channel===255);
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(115,233,10,2).data;
+        return pixels.some((channel,i)=>i%4===1&&channel>=230&&pixels[i-1]<120);
     },null,{timeout:5000});
     await touch(105,230,'Route');
     await page.keyboard.press('Escape');
@@ -57,8 +105,17 @@ async function run(browser){
     await touch(190,18,'Radar');
     await touch(117,244,'Aircraft');
     await touch(195,16,'Radar');
-    await touch(192,24,'Radar');
-    await touch(192,24,'Radar');
+    await touch(192,24,'Radar');await radarEcho(false);
+    await touch(192,24,'Radar');await radarEcho(true);
+    await touch(120,290,'Weather');
+    await touch(49,106,'Weather');
+    await page.waitForFunction(()=>{
+        const p=document.querySelector('canvas').getContext('2d').getImageData(76,130,3,3).data;
+        return p[2]>220&&p[1]>170&&p[0]<130;
+    },null,{timeout:5000});
+    await touch(185,65,'Weather');
+    await touch(185,241,'Weather');
+    await touch(45,291,'Radar');
     await touch(200,290,'Settings');
     await touch(172,21,'Updates');
     await touch(93,291,'Update settings');

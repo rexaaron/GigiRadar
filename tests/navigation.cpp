@@ -64,6 +64,7 @@ void expect(S to,int line){
         abort();
     }
     if(to==S::Weather||to==S::Radar)assert(view.weather==(to==S::Weather));
+    assert(radar::watchStyle==(to==S::Weather)&&radar::isLight==light);
 }
 #define EXPECT(dest) expect(dest,__LINE__)
 void finger(int count,int x=0,int y=0,int x2=0,int y2=0){
@@ -223,6 +224,13 @@ void tabsTest(){
     weather->layer=feeds::Layer::Reports;weather->revision=reportRevision;
     weather->report[0]="OBS 01 12:00 UTC";
     weather->report[4]="MVFR";
+    weather->field.add("04L/22R",31);
+    weather->field.add("13R/31L",121);
+    weather->field.add("XX/YY",0);
+    assert(weather->field.count==2);
+    assert(weather->field.inUse("R04L/0700 RWY 04L CLOSED").empty());
+    assert(weather->field.inUse("RMK RWY 22R IN USE")=="22R");
+    assert(weather->field.inUse("RMK RWY IN USE 13R")=="13R");
     result(weather);
     for(auto category:{"VFR","MVFR","IFR","LIFR"}){
         cache[1]->report[4]=category;
@@ -246,7 +254,7 @@ void tabsTest(){
         response->photoReady=ok;response->photoW=200;response->photoH=122;
         result(response);
     };
-    HIT(110,130,S::Aircraft);assert(selected==1);
+    HIT(110,130,S::Radar);HIT(45,241,S::Aircraft);assert(selected==1);
     auto stale=view.revision;
     HIT(90,240,S::Aircraft);HIT(193,21,S::Radar);
     picture(stale,true);assert(!aircraft::photo&&!busy);EXPECT(S::Radar);
@@ -255,7 +263,11 @@ void tabsTest(){
     HIT(100,233,S::Aircraft);assert(!aircraft::photo);
     HIT(194,20,S::Radar);
     testClock+=181000;
-    HIT(110,130,S::Aircraft);answer(true);
+    HIT(110,130,S::Radar);HIT(45,241,S::Aircraft);answer(true);
+    assert(!strcmp(aircraft::city(aircraft::trip.origin),"Dublin"));
+    strcpy(aircraft::trip.destination.name,"Heathrow");
+    strcpy(aircraft::trip.destination.city,"London");
+    assert(!strcmp(aircraft::city(aircraft::trip.destination),"London"));
     HIT(100,230,S::Route);
     picture(view.revision,true);EXPECT(S::Route);
     auto *tiles=new feeds::Result{};
@@ -263,7 +275,7 @@ void tabsTest(){
     result(tiles);assert(aircraft::chart);
     HIT(200,20,S::Aircraft);assert(aircraft::photo&&!aircraft::chart);
     HIT(200,20,S::Radar);
-    HIT(110,130,S::Aircraft);assert(!aircraft::pending);
+    HIT(110,130,S::Radar);HIT(45,241,S::Aircraft);assert(!aircraft::pending);
     auto disconnect=[](){
         WiFi.connected=false;updateNetwork();EXPECT(S::Joining);
         updateNetwork();EXPECT(S::Radar);
@@ -279,8 +291,20 @@ void tabsTest(){
     swipe(112,232,-36,0);assert(selected==1);
     swipe(112,232,36,0);assert(selected==0);
     swipe(112,232,0,-55);EXPECT(S::Weather);
-    HIT(110,245,S::Weather);assert(reportPage==1);
-    HIT(110,245,S::Weather);assert(reportPage==0);
+    HIT(27,104,S::Weather);assert(reportPage==1);
+    HIT(190,67,S::Weather);assert(runwayIndex==1);
+    HIT(190,67,S::Weather);assert(runwayIndex==0);
+    HIT(189,245,S::Weather);assert(reportPage==2);
+    HIT(104,241,S::Weather);assert(reportPage==1);
+    HIT(34,241,S::Weather);assert(reportPage==0);
+    cache[1]->report[12]="12:00 UTC";
+    cache[1]->report[3]="TAF TEMPO TEMPO TEMPO TEMPO TEMPO TEMPO";
+    displayFrame();
+    HIT(201,21,S::Weather);assert(reportPage==pageCount-1);
+    HIT(189,245,S::Weather);assert(reportPage==2);
+    HIT(201,21,S::Weather);assert(reportPage==3);
+    HIT(201,21,S::Weather);assert(reportPage==2);
+    HIT(34,241,S::Weather);assert(reportPage==0);
     swipe(140,184,-60,0);assert(reportPage==1);
     swipe(140,184,60,0);assert(reportPage==0);
     HIT(115,286,S::Weather);assert(reportPage==0);
@@ -303,6 +327,68 @@ void tabsTest(){
     HIT(115,174,S::Settings);assert(light);
     swipe(176,20,-72,0);EXPECT(S::Settings);
     HIT(40,290,S::Radar);
+}
+void airportTest(){
+    EXPECT(S::Radar);
+    const auto home=view;
+    const int preset=config.selected;
+    releaseFrame(0);releaseFrame(1);
+    // A settled map and completed reports can request nearby airports, even
+    // with no ADS-B results. An inspected station never becomes a new preset.
+    testClock+=16000;
+    auto *map=new feeds::Result{};
+    map->layer=feeds::Layer::Map;map->complete=map->mapped=true;map->revision=mapRevision;
+    result(map);
+    assert(pins.count==1&&pins.items[0].x==120&&pins.items[0].y==132);
+    auto *weather=new feeds::Result{};
+    weather->layer=feeds::Layer::Reports;weather->revision=reportRevision;
+    result(weather);
+    feeds::View job{};
+    assert(xQueueReceive(feeds::reportRequests,&job,0)&&job.nearbyOnly);
+    auto *stations=new feeds::Result{};
+    stations->layer=feeds::Layer::Nearby;stations->revision=job.revision;stations->requested=job.requested;
+    auto &list=stations->nearby;
+    list.area=feeds::Bounds::around(job,true);list.valid=true;list.count=3;
+    list.items[0]={40.69,-74.1745,"KEWR"};
+    list.items[1]={40.6901,-74.1745,"KEWR"}; // duplicate
+    list.items[2]={52.31,4.7683,"EHAM"};     // outside this map
+    result(stations);
+    assert(pins.count==2);
+    auto pin=pins.items[1];
+    assert(!strcmp(pin.code,"KEWR")&&pin.label.w>0);
+    assert(!pin.label.overlaps(pins.items[0].symbol()));
+    assert(!pin.label.overlaps(pins.items[0].label));
+    uint32_t previous=reportRevision;
+    HIT(pin.label.x+pin.label.w/2,pin.label.y+10,S::Weather);
+    assert(!strcmp(weatherCode(),"KEWR")&&!cache[1]);
+    assert(xQueueReceive(feeds::reportRequests,&job,0)&&!job.nearbyOnly);
+    assert(job.lat==pin.lat&&job.lon==pin.lon&&!strcmp(job.station,"KEWR"));
+    auto *stale=new feeds::Result{};
+    stale->layer=feeds::Layer::Reports;stale->revision=previous;
+    result(stale);assert(!cache[1]);
+    HIT(26,22,S::Airports);HIT(210,20,S::Weather);
+    assert(!strcmp(weatherCode(),"KEWR"));
+    swipe(112,100,0,45);EXPECT(S::Radar);
+    assert(!strcmp(weatherCode(),home.station)&&config.selected==preset);
+    assert(view.lat==home.lat&&view.lon==home.lon&&view.zoom==home.zoom&&background==map);
+    HIT(pin.x,pin.y,S::Weather);HIT(200,290,S::Settings);
+    assert(!inspected.code[0]);HIT(40,290,S::Radar);
+    HIT(pin.x,pin.y,S::Weather);
+    WiFi.connected=false;updateNetwork();EXPECT(S::Joining);
+    assert(!inspected.code[0]);updateNetwork();EXPECT(S::Radar);
+    auto *traffic=new feeds::Result{};
+    traffic->layer=feeds::Layer::Traffic;traffic->count=2;traffic->revision=view.revision;
+    traffic->planes[1].x=pin.x;traffic->planes[1].y=pin.y;
+    result(traffic);
+    HIT(pin.x,pin.y,S::Radar);assert(selected==1);
+    assert(pins.items[1].label.w);
+    auto label=pins.items[1].label;
+    HIT(label.x+label.w/2,label.y+10,S::Weather);
+    HIT(35,292,S::Radar);
+    HIT(139,20,S::Radar);
+    assert(!pins.count); // no stale touch targets while zooming
+    HIT(pin.x,pin.y,S::Radar);
+    HIT(91,20,S::Radar);
 }
 void displayTest(){
     HIT(200,290,S::Settings);
@@ -472,6 +558,7 @@ int main(){
     flow=Machine{};go(E::Scan);updateNetwork();
     HIT(100,77,S::Open);HIT(180,276,S::Joining);updateNetwork();EXPECT(S::Radar);
     tabsTest();
+    airportTest();
     displayTest();
     updateTest();
     locationTest(); // start with a non-default OTA draft left behind

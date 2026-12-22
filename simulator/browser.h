@@ -34,7 +34,8 @@ EMSCRIPTEN_KEEPALIVE int keyInput(int c){
             keyboard(true);
         }
     }else if(screen()==Screen::Radar||screen()==Screen::Weather){
-        if(c=='+'||c=='='||c=='-')zoomMap(c=='-'?-1:1);
+        if(c==27&&screen()==Screen::Weather)go(Event::Radar);
+        else if(c=='+'||c=='='||c=='-')zoomMap(c=='-'?-1:1);
         else if(c==1||c==2)gesture(110,235,c==1?50:-50,0);
         else if(c=='M')tabTap(view.weather?40:120);
         else return 0;
@@ -82,7 +83,9 @@ EMSCRIPTEN_KEEPALIVE const char *screenName(){
 }
 EMSCRIPTEN_KEEPALIVE const char *statusLine(){
     static char buf[128];
-    snprintf(buf,sizeof buf,"%s / %.5f, %.5f / Z%d",view.station,view.lat,view.lon,view.zoom);
+    if(screen()==Screen::Weather&&inspected.code[0])
+        snprintf(buf,sizeof buf,"%s / %.5f, %.5f",weatherCode(),inspected.lat,inspected.lon);
+    else snprintf(buf,sizeof buf,"%s / %.5f, %.5f / Z%d",view.station,view.lat,view.lon,view.zoom);
     return buf;
 }
 }

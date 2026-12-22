@@ -305,6 +305,11 @@ void go(Event event){
     observe(before,event,flow.target(event));
 #endif
     if(!flow.dispatch(event))return;
+    radar::theme(light,screen()==Screen::Weather);
+    if(inspected.code[0]&&(screen()==Screen::Radar||screen()==Screen::Settings||
+       screen()==Screen::Joining||event==Event::SelectPreset)){
+        inspected={};releaseFrame(1);
+    }
     if(before==Screen::ProviderKey)memset(sources::input,0,sizeof sources::input);
     if(before==Screen::Route)aircraft::closeRoute();
     if((before==Screen::Aircraft||before==Screen::Route)&&

@@ -19,6 +19,7 @@ class MapTests(unittest.TestCase):
                     'https://hexdb.io/api/v2/routes/EIN17A',
                     'https://tile.openstreetmap.org/14/8191/8191.png',
                     'https://api.adsb.lol/v2/lat/-33.86880/lon/151.20930/dist/1',
+                    'https://aviationweather.gov/api/data/stationinfo?bbox=40.0000,-74.0000,41.0000,-73.0000&format=json',
                     'https://aviationweather.gov/api/data/metar?ids=EHAM&format=json'):
             self.assertTrue(web.FEEDS.fullmatch(url))
         self.assertEqual(web.feed("https://example.com/")[0],400)
@@ -114,7 +115,7 @@ class MapTests(unittest.TestCase):
                 self.assertNotEqual(wet[32000:32002],dry[32000:32002])
                 pos=(132*240+120)*2
                 self.assertEqual(wet[pos:pos+2],dry[pos:pos+2])
-                self.assertEqual(int.from_bytes(wet[pos:pos+2],'little'),0x47f3)
+                self.assertEqual(int.from_bytes(wet[pos:pos+2],'little'),0x3f6e)
 
     def test_portrait_palette(self):
         def chart(color):
@@ -123,9 +124,9 @@ class MapTests(unittest.TestCase):
                 return layers.background((0,0),8).getpixel((0,0))
         try:
             self.assertEqual(layers.MAP_SIZE,(240,184))
-            self.assertEqual(chart((170,211,223)),(6,23,37))
-            self.assertEqual(chart((255,255,255)),(22,44,56))
-            self.assertEqual(chart((0,0,0)),(81,103,115))
+            self.assertEqual(chart((170,211,223)),(5,5,5))
+            self.assertEqual(chart((255,255,255)),(25,25,25))
+            self.assertEqual(chart((0,0,0)),(106,106,106))
         finally:
             layers.background.cache_clear()
 
@@ -142,10 +143,10 @@ class MapTests(unittest.TestCase):
                 pos=end+(y*240+x)*2
                 return int.from_bytes(data[pos:pos+2],'little')
             for x,y,ident,kind in meta['planes']:
-                self.assertEqual(rgb(x,y),{'0':0x47f3,'1':0xfe09,'2':0x4ebf}[ident])
+                self.assertEqual(rgb(x,y),{'0':0x3f6e,'1':0xfdca,'2':0x667f}[ident])
             self.assertEqual(len(meta['planes']),3)
-            self.assertEqual(rgb(40,272),0x47f3)
-            self.assertNotEqual(rgb(120,272),0x47f3)
+            self.assertEqual(rgb(40,288),0x3f6e)
+            self.assertNotEqual(rgb(120,288),0x3f6e)
 
     def test_preset_coordinates(self):
         args={'lat':['-33.8688'],'lon':['151.2093']}
@@ -188,8 +189,8 @@ class MapTests(unittest.TestCase):
         with patch.object(reports,'reports',return_value=pair):
             meta,first=page(0)
             last,final=page(99)
-            self.assertEqual(meta['pages'],4)
-            self.assertEqual(last['page'],3)
+            self.assertEqual(meta['pages'],7)
+            self.assertEqual(last['page'],6)
             self.assertNotEqual(first,final)
 
 if __name__=='__main__': unittest.main()

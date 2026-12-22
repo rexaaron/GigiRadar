@@ -112,6 +112,7 @@ void key(){
 }
 void resetFrames(bool clear){
     ++generation;
+    nearby={};nearbyAttempt=nearbyReceived=nearbyWait=0;
     if(clear){
         ++purge;
         feeds::View job{};

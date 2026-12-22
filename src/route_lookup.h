@@ -14,22 +14,28 @@ bool readStop(JsonObject input,route::Stop &out,int source){
     String iata=input[alternate?"iata_code":"iata"]|"";
     if(iata.length()==3&&strspn(iata.c_str(),"ABCDEFGHIJKLMNOPQRSTUVWXYZ")==3)iata.toCharArray(out.iata,sizeof out.iata);
     auto label=fold(input["name"]|"");
-    const auto city=fold(input[source==2?"municipality":"location"]|"");
-    if((!label.length()||label.length()>22)&&city.length())label=city;
-    if(label.length()>21&&label.endsWith(" International Airport"))label.remove(label.length()-22);
+    auto city=fold(input["municipality"]|(input["location"]|(input["city"]|"")));
+    city.trim();
+    if(city.length()&&city!=code&&city!=iata)city.toCharArray(out.city,sizeof out.city);
+    for(const char *suffix:{" International Airport"," Intl Airport"," Airport"," International"," Intl"}){
+        if(label.length()>strlen(suffix)&&label.endsWith(suffix)){
+            label.remove(label.length()-strlen(suffix));break;
+        }
+    }
     if(!label.length())label=out.icao;
     label.toCharArray(out.name,sizeof out.name);
     return true;
 }
-void lookupRoute(const View &job,route::Journey &dest){
-    dest={};
+// Secondary city names are usable only if the callsign and both endpoints agree.
+Id lookupRoute(const View &job,route::Journey &dest,Id after=None){
     const char *id=job.callsign;
     size_t n=strlen(id);
-    if(n<3||n>8||strspn(id,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=n)return;
+    if(n<3||n>8||strspn(id,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=n)return None;
     for(auto provider:chain(Routes).ids){
         if(!provider)break;
+        if(after){if(provider==after)after=None;continue;}
         int source=provider==Hex?1:provider==Db?2:0;
-        if(uxQueueMessagesWaiting(requests))return;
+        if(uxQueueMessagesWaiting(requests))return None;
         JsonDocument doc(&alloc);
         String url;
         if(!source)url="https://vrs-standing-data.adsb.lol/routes/"+String(id).substring(0,2)+"/"+id+".json";
@@ -46,6 +52,13 @@ void lookupRoute(const View &job,route::Journey &dest){
                  !readStop(row["destination"],trip.destination,source))continue;
         if(!route::plausible(trip,{job.lat,job.lon}))continue;
         trip.available=true;
-        dest=trip;return;
+        fold(row["airline"]["name"]|"").toCharArray(trip.airline,sizeof trip.airline);
+        if(!dest.available){dest=trip;return provider;}
+        if(strcmp(trip.origin.icao,dest.origin.icao)||strcmp(trip.destination.icao,dest.destination.icao))continue;
+        if(!*dest.origin.city)strcpy(dest.origin.city,trip.origin.city);
+        if(!*dest.destination.city)strcpy(dest.destination.city,trip.destination.city);
+        if(!*dest.airline)strcpy(dest.airline,trip.airline);
+        if(*dest.origin.city&&*dest.destination.city)return None;
     }
+    return None;
 }

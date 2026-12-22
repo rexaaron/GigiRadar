@@ -2,8 +2,8 @@
 #include "radar.h"
 namespace route {
 struct Point {double lat,lon;};
-struct Stop {Point at;char icao[5],iata[4],name[56];};
-struct Journey {Stop origin,destination;bool available;};
+struct Stop {Point at;char icao[5],iata[4],name[56];char city[44]{};};
+struct Journey {Stop origin,destination;bool available;char airline[48]{};};
 constexpr double rad=.017453292519943295;
 inline double delta(double lon){return fmod(lon+540.,360.)-180.;}
 inline double distance(Point a,Point b){

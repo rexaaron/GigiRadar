@@ -10,7 +10,7 @@ with Path("src/inter.h").open("w") as out:
 namespace inter {
 struct Glyph { uint16_t start; int8_t x,y,w,h,advance; };
 """,file=out)
-    for name,size,weight in [('small',12,600),('large',17,700),('medium',14,600),('title',21,720)]:
+    for name,size,weight in [('small',12,600),('large',17,700),('medium',14,600),('title',21,720),('credit',9,550)]:
         font=ImageFont.truetype('fonts/Inter.ttf',size)
         font.set_variation_by_axes([14,weight])
         pixels=[]

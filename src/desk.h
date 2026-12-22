@@ -9,6 +9,11 @@ DisplayConfig<12> config={{{40.6413,-73.7781,"JFK","KJFK"},{52.31,4.7683,"AMS","
            {51.47,-.4543,"LHR","EGLL"},{41.4147,19.7206,"TIA","LATI"},
            {37.6213,-122.379,"SFO","KSFO"},{25.2532,55.3657,"DXB","OMDB"}},0,8,0,true};
 feeds::View view{};
+feeds::Nearby nearby{};
+uint32_t nearbyAttempt=0,nearbyReceived=0,nearbyWait=0;
+radar::AirportPins pins;
+radar::AirportPin inspected{};
+const char *weatherCode(){return inspected.code[0]?inspected.code:view.station;}
 // These snapshots are owned by the UI. Map, traffic and reports can arrive in any order.
 feeds::Result *cache[2]={},*background=nullptr;
 uint32_t mapReceived=0,sceneChanged=0;
@@ -16,11 +21,13 @@ unsigned mapRevision=0,reportRevision=0;
 bool mapping=false,fetchingWeather=false;
 radar::Refresh refresh;
 uint32_t received[2]={},lastAnimation=0;
-int selected=0,reportPage=0,pageCount=1,slot;
+int runwayIndex=0,selected=0,reportPage=0,pageCount=1,slot;
 bool busy=false,initialized=false,dragging=false;
 String stationEdit;
 char locationNames[12][26]={};
-int presetPage=0;
+// Keep storage indices stable when the locally imported group is shown first.
+int presetPage=0,firstGroup=0;
+int presetStart(){return (presetPage^firstGroup)*6;}
 bool temporary=false;
 String currentLabel;
 void showResults();
@@ -38,6 +45,9 @@ bool panPending=false;
 void saveConfig(){if(storage)prefs.putBytes("display2",&config,sizeof config);}
 void loadPresets(){
     if(!storage)return;
+#ifdef __EMSCRIPTEN__
+    const auto defaults=config;
+#endif
     DisplayConfig<6> previous{};
     bool restored=false;
     // Leave the previous layout available for an OTA rollback.
@@ -55,23 +65,38 @@ void loadPresets(){
     else if(prefs.getBytesLength("labels")==sizeof locationNames/2)
         prefs.getBytes("labels",locationNames,sizeof locationNames/2);
 #ifdef __EMSCRIPTEN__
-    // Optional simulator-only presets are imported once into empty slots.
-    // These local preferences never become part of the compiled image.
+    firstGroup=localAirportsFirst();
+    // Refresh only unchanged local imports. Never replace a manually edited slot.
     bool added=false;
-    for(int i=6;i<12;i++){
+    Airport selectedBefore{};
+    if(config.selected>=6&&config.selected<12)selectedBefore=config.airports[config.selected];
+    for(int i=0;i<12;i++){
         auto &a=config.airports[i];
-        if(!a.station[0]&&readLocalAirport(i-6,locationNames[i],a.station,&a.lat,&a.lon)){
-            strcpy(a.code,a.station);added=true;
+        Airport incoming{},prior=defaults.airports[i];
+        char label[26]{},oldLabel[26]{};
+        if(!readLocalAirport(i/6,i%6,label,incoming.station,&incoming.lat,&incoming.lon))continue;
+        if(a.station[0]){
+            if(i>=6){
+                if(!readLocalAirport(2,i-6,oldLabel,prior.station,&prior.lat,&prior.lon))continue;
+                strcpy(prior.code,prior.station);
+            }
+            if(strcmp(a.station,prior.station)||strcmp(a.code,prior.code)||
+               strcmp(locationNames[i],oldLabel)||a.lat!=prior.lat||a.lon!=prior.lon)continue;
+            if(!strcmp(label,oldLabel)&&!strcmp(a.station,incoming.station)&&
+               a.lat==incoming.lat&&a.lon==incoming.lon)continue;
         }
+        a=incoming;strcpy(a.code,a.station);strcpy(locationNames[i],label);added=true;
     }
     if(added){
         if(!restored&&config.airports[6].station[0])config.selected=6;
+        if(selectedBefore.station[0])for(int i=6;i<12;i++)
+            if(!strcmp(config.airports[i].station,selectedBefore.station))config.selected=i;
         prefs.putBytes("labels2",locationNames,sizeof locationNames);
         saveConfig();
     }
 #endif
     if(config.selected<0||config.selected>=12||!config.airports[config.selected].station[0])config.selected=0;
-    presetPage=config.selected/6;
+    presetPage=firstGroup?0:config.selected/6;
 }
 void centerAirport(){
     const auto &a=config.airports[config.selected];
@@ -83,16 +108,16 @@ void centerAirport(){
 void releaseFrame(int tab){
     feeds::release(cache[tab]);
     if(!tab&&busy&&!searching){view.revision++;busy=false;}
-    if(tab){reportPage=0;reportRevision++;fetchingWeather=false;}
+    if(tab){runwayIndex=0;reportPage=0;reportRevision++;fetchingWeather=false;}
     else{
-        selected=0;tracks::moving=0;
+        selected=0;tracks::moving=0;pins.count=0;
         feeds::release(background);
         mapRevision++;mapping=false;sceneChanged=millis();
     }
 }
 void loading(){
     ui.box(0,0,240,radar::navY,navy);
-    ui.airportTitle(view.weather?view.station:view.code);
+    ui.airportTitle(view.weather?weatherCode():view.code);
     ui.text(150,16,"SYNCING",radar::green,3);
     for(int r:{17,32,47})ui.circle(120,116,r,radar::line);
     ui.box(68,116,104,1,radar::line);ui.box(120,64,1,104,radar::line);
@@ -116,6 +141,37 @@ const char *flightCategory(){
     if(cat=="VFR"||cat=="MVFR"||cat=="IFR"||cat=="LIFR")return cat.c_str();
     return "N/A";
 }
+void projectAirports(){
+    pins.count=0;
+    if(!background||!background->mapped)return;
+    int world=256<<view.zoom;
+    int left=lround((view.lon+180)*world/360)-120;
+    int north=lround(route::Overview::mercator(view.lat)*world)-radar::centerY;
+    auto add=[&](double lat,double lon,const char *code){
+        if(pins.count==5||strlen(code)!=4)return;
+        int x=(lround((lon+180)*world/360)-left+world)%world;
+        if(x<10||x>230)return;
+        int y=lround(route::Overview::mercator(lat)*world)-north;
+        if(y<radar::top+10||y>radar::mapEnd-21||pins.overlaps({x-12,y-12,24,24}))return;
+        for(int i=0;i<pins.count;i++)if(!strcmp(code,pins.items[i].code))return;
+        auto &pin=pins.items[pins.count++];
+        pin.lat=lat;pin.lon=lon;pin.x=x;pin.y=y;pin.label={};
+        strcpy(pin.code,code);
+    };
+    // A city or arbitrary coordinate can use a distant weather station.
+    // Only plot presets that identify the airport itself.
+    for(int i=0;i<12;i++){
+        int index=(config.selected+i)%12;
+        const auto &a=config.airports[index];
+        bool factory=!locationNames[index][0]&&strlen(a.code)==3&&strcmp(a.code,"PIN");
+        if(factory||!strcmp(a.code,a.station))
+            add(a.lat,a.lon,a.station);
+    }
+    for(int i=0;i<nearby.count;i++){
+        const auto &a=nearby.items[i];
+        add(a.lat,a.lon,a.code);
+    }
+}
 void displayFrame(){
     auto front=cache[view.weather];
     if(!front&&(view.weather||(!background&&!panPending))){
@@ -126,15 +182,17 @@ void displayFrame(){
             ui.box(0,radar::top,240,26,navy);
         }
     }else if(view.weather){
-        pageCount=ui.reports(view.station,reportPage,front->report);
+        pageCount=ui.reports(weatherCode(),reportPage,front->report,front->field,runwayIndex,inspected.code[0]);
         reportPage=std::min(reportPage,pageCount-1);
     }else{
         if(background||panPending)memcpy(surface.pixels+radar::top*240,background?background->map:preview,radar::mapPixels*2);
         else ui.box(0,radar::top,240,radar::mapH,radar::panel);
         if(front&&front->count&&front->live)tracks::draw(ui,front->planes[selected].hex,{view.lat,view.lon},view.zoom);
+        projectAirports();
         ui.draw(view.code,front?front->planes:nullptr,front?front->count:0,selected,front&&front->live,
             flightCategory(),background&&background->mapped,
-            view.zoom,mapping||!background,!front,refresh.limited(millis()),background?background->mapCredit:"");
+            view.zoom,mapping||!background,!front,refresh.limited(millis()),background?background->mapCredit:"",
+            config.rain?(background?background->wx:"..."):"",&pins);
     }
     flushDisplay();
 }
@@ -146,7 +204,10 @@ void requestFrame(){
     view.rain=config.rain;view.units=config.units;view.light=light;
     // Coalesce successive zoom steps. The shifted preview stays on screen.
     if(!view.weather&&sceneChanged&&now-sceneChanged<125)return;
-    const bool needMap=!background||now-mapReceived>=(!background->mapped?30000u:config.rain?providers::interval(providers::Radar):providers::interval(providers::Maps));
+    uint32_t mapWait=providers::interval(config.rain?providers::Radar:providers::Maps);
+    if(background&&!background->mapped)mapWait=30000;
+    else if(background&&config.rain&&!strcmp(background->wx,"N/A"))mapWait=60000;
+    const bool needMap=!background||now-mapReceived>=mapWait;
     if(!view.weather&&!mapping&&needMap){
         feeds::View job=view;
         job.requested=now;job.revision=++mapRevision;
@@ -154,8 +215,20 @@ void requestFrame(){
     }
     if(!fetchingWeather&&(!cache[1]||now-received[1]>=(cache[1]->reportWait?cache[1]->reportWait:180000u))){
         feeds::View job=view;
+        if(inspected.code[0]){
+            strcpy(job.station,inspected.code);job.lat=inspected.lat;job.lon=inspected.lon;
+        }
         job.requested=now;job.revision=++reportRevision;
         fetchingWeather=true;xQueueOverwrite(feeds::reportRequests,&job);
+    }
+    // Give reports and tiles priority. A weather request can replace this job.
+    if(!view.weather&&!mapping&&background&&background->mapped&&!dragging&&!fetchingWeather&&
+       now-sceneChanged>=800&&now-nearbyAttempt>=nearbyWait&&
+       (!nearby.valid||now-nearbyReceived>=21600000u||!nearby.area.contains(feeds::Bounds::around(view,false)))){
+        feeds::View job=view;
+        job.requested=nearbyAttempt=now;nearbyWait=15000;
+        job.nearbyOnly=true;job.revision=providers::generation;
+        xQueueOverwrite(feeds::reportRequests,&job);
     }
     if(busy||searching)return;
     if(!refresh.due(now,received[0],!view.weather,cache[0]!=nullptr,providers::interval(providers::Traffic),providers::settings.idle*1000u))return;
@@ -194,7 +267,14 @@ void updateDesk(){
             refresh.backoff(millis(),f->retrySeconds);
             Serial.printf("Traffic paused %lu seconds\n",refresh.holdMs/1000);
         }
-        if(f->layer==feeds::Layer::RouteMap){
+        if(f->layer==feeds::Layer::Nearby){
+            if(f->revision==providers::generation&&f->requested==nearbyAttempt){
+                if(f->nearby.valid){
+                    nearby=f->nearby;nearbyReceived=millis();redraw|=!view.weather;
+                }else nearbyWait=60000;
+            }
+            feeds::release(f);
+        }else if(f->layer==feeds::Layer::RouteMap){
             if(f->revision!=mapRevision||screen()!=Screen::Route){feeds::release(f);continue;}
             feeds::release(aircraft::chart);aircraft::chart=f;aircraft::drawRoute();
         }else if(f->layer==feeds::Layer::Map){
@@ -246,7 +326,7 @@ void updateDesk(){
             }
             feeds::release(cache[1]);cache[1]=f;
             received[1]=f->fetched?f->fetched:millis();
-            Serial.printf("Weather %s | %s | %s | %lu ms\n",view.station,f->report[0].c_str(),f->report[2].c_str(),elapsed);
+            Serial.printf("Weather %s | %s | %s | %lu ms\n",weatherCode(),f->report[0].c_str(),f->report[2].c_str(),elapsed);
             redraw|=view.weather||config.rain;
         }
     }
@@ -330,13 +410,13 @@ void settings(){
     ui.button(133,0,105,40,"Updates");
     ui.nav(2);
     const char *names[]={"Aviation","Metric","US"};
-    auto row=[](int y,const char *label,const char *value){
+    auto row=[](int y,const char *label,const char *value,uint16_t color=mint){
         ui.glass(6,y+1,228,36,13,radar::panel);
         ui.text(16,y+13,label,radar::ink,3);
-        ui.text(210-ui.widthOf(value,3),y+13,value,mint,3);
+        ui.text(210-ui.widthOf(value,3),y+13,value,color,3);
         ui.caret(220,y+19,muted,false);
     };
-    row(40,"Locations",view.station);
+    row(40,"Locations",view.station,radar::airportInk);
     row(78,"Wi-Fi",WiFi.status()==WL_CONNECTED?"Online":"Offline");
     row(116,"WX units",names[config.units]);
     row(154,"Theme",light?"Light":"Dark");
@@ -371,7 +451,7 @@ void airports(){
     ui.button(96,0,66,45,presetPage?"2 / 2":"1 / 2");
     ui.button(162,0,78,45,"Back");
     for(int j=0;j<6;j++){
-        int i=presetPage*6+j;
+        int i=presetStart()+j;
         auto &a=config.airports[i];
         int x=j%2*116+4,y=49+j/2*68;
         bool active=i==config.selected&&!temporary;
@@ -443,7 +523,7 @@ void deskTap(int x,int y){
             if(screen()==Screen::Airports&&y>=263)go(Event::EditLocation);
             return;
         }
-        slot=presetPage*6+(y-49)/68*2+x/120;
+        slot=presetStart()+(y-49)/68*2+x/120;
         if(screen()==Screen::Slots)go(Event::PickSlot);
         else if(config.airports[slot].station[0])selectSlot();
         return;
@@ -473,26 +553,50 @@ void deskTap(int x,int y){
     if(y<radar::top&&x<76){go(Event::Locations);return;}
     auto front=cache[view.weather];
     if(view.weather){
-        if(y>=221&&front){reportPage=(reportPage+1)%pageCount;displayFrame();}
+        if(!front)return;
+        const bool local=!front->report[12].empty();
+        const int reportEnd=pageCount-int(local);
+        if(y>=221)reportPage=x<70?0:x<138?1:2;
+        else if(!reportPage&&local&&y<42&&x>=177)reportPage=pageCount-1;
+        else if(reportPage>=2&&reportPage<reportEnd&&reportEnd>3&&y<40&&x>=172)
+            reportPage=reportPage+1<reportEnd?reportPage+1:2;
+        else if(!reportPage&&x<120&&y>=81&&y<130)reportPage=1;
+        else if(reportPage==1&&y>=42&&front->field.count>1)
+            runwayIndex=(runwayIndex+1)%front->field.count;
+        else return;
+        displayFrame();
         return;
     }
     if(y<radar::top){
         if(x<160)zoomMap(x<118?-1:1);
-        else{config.rain=!config.rain;saveConfig();refreshMap();}
+        else{
+            config.rain=!config.rain;saveConfig();
+            // Only the map composite changes. Keep traffic, selection and tracks.
+            mapRevision++;mapping=false;
+            feeds::release(background);panPending=false;
+            requestFrame();displayFrame();
+        }
         return;
     }
-    if(!front||!front->count)return;
-    if(y>=radar::mapEnd){go(Event::Aircraft);return;}
-    else{
-        int near=20*20;
-        for(int i=0;i<front->count;i++){
-            auto &p=front->planes[i];
-            int dist=sq(x-p.x)+sq(y-p.y);
-            if(dist<near){near=dist;selected=i;}
-        }
-        if(near<14*14){go(Event::Aircraft);return;}
+    if(y>=radar::mapEnd){
+        if(front&&front->count)go(Event::Aircraft);
+        return;
     }
-    displayFrame();
+    int near=18*18,index=-1;
+    if(front)for(int i=0;i<front->count;i++){
+        auto &p=front->planes[i];
+        int dist=sq(x-p.x)+sq(y-p.y);
+        if(dist<near){near=dist;index=i;}
+    }
+    const auto *pin=pins.hit(x,y);
+    if(pin&&near>10*10){
+        reportPage=runwayIndex=0;
+        if(strcmp(pin->code,view.station)||fabs(pin->lat-view.lat)>.02||fabs(pin->lon-view.lon)>.02){
+            inspected=*pin;releaseFrame(1);
+        }
+        go(Event::Weather);return;
+    }
+    if(index>=0){selected=index;displayFrame();}
 }
 void previewPan(int dx,int dy){
     if(!preview||!background)return;

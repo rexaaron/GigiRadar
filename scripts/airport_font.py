@@ -1,20 +1,17 @@
-"""Generate uppercase airport glyphs from the Nunito variable font."""
+"""Generate uppercase airport glyphs from the Inter variable font."""
 from pathlib import Path
 from PIL import ImageFont
-import hashlib
 
-path=Path('.tools/Nunito.ttf')
-if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!='bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207':
-    raise SystemExit('Provide the reviewed Google Fonts ofl/nunito/Nunito[wght].ttf in .tools/Nunito.ttf')
+path=Path('fonts/Inter.ttf')
 with open('src/airport_font.h','w') as out:
-    print('''// Nunito, Copyright 2014 The Nunito Project Authors.
-// SIL Open Font License 1.1, see fonts/Nunito-OFL.txt.
+    print('''// Inter, Copyright 2020 The Inter Project Authors.
+// SIL Open Font License 1.1, see fonts/Inter-OFL.txt.
 #pragma once
 #include "inter.h"
 namespace airportFont {''',file=out)
     for name,size in [('title',22),('tile',18)]:
         font=ImageFont.truetype(str(path),size)
-        font.set_variation_by_axes([840])
+        font.set_variation_by_axes([14,790])
         pixels=[]
         print('constexpr inter::Glyph '+name+'[] = {',file=out)
         for char in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':

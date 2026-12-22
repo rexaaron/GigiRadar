@@ -26,7 +26,8 @@ FEEDS=re.compile(r'https://(?:'
     r'api\.rainviewer\.com/public/weather-maps\.json|'
     r'tilecache\.rainviewer\.com/v2/radar/[A-Za-z0-9_-]+/256/7/\d{1,3}/\d{1,3}/2/1_1\.png|'
     r'api\.adsb\.lol/v2/lat/-?\d{1,2}\.\d{5}/lon/-?\d{1,3}\.\d{5}/dist/\d{1,3}|'
-    r'aviationweather\.gov/api/data/(?:metar|taf)\?ids=[A-Z]{4}&format=json)')
+    r'aviationweather\.gov/api/data/stationinfo\?bbox=-?\d{1,2}\.\d{4},-?\d{1,3}\.\d{4},-?\d{1,2}\.\d{4},-?\d{1,3}\.\d{4}&format=json|'
+    r'aviationweather\.gov/api/data/(?:metar|taf|airport)\?ids=[A-Z]{4}&format=json)')
 cache={}
 lock=Lock()
 # Serialize each origin separately so weather cannot block maps or aircraft.

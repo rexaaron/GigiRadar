@@ -1,0 +1,447 @@
+#pragma once
+#ifndef __EMSCRIPTEN__
+#include <esp_http_client.h>
+#include <LittleFS.h>
+#include <esp_littlefs.h>
+#include <sys/stat.h>
+#endif
+#include <ArduinoJson.h>
+#include <lodepng.h>
+#include <new>
+#include "roots.h"
+#include "radar.h"
+
+namespace feeds {
+struct View {
+    double lat,lon;
+    char code[5],station[5];
+    int zoom,units;
+    bool rain,weather,light;
+    unsigned revision;
+    char query[36];
+    bool airport;
+    uint32_t requested;
+};
+QueueHandle_t requests,mapRequests,reportRequests,ready,available;
+#include "transport.h"
+#include "tile_store.h"
+struct Alloc:ArduinoJson::Allocator {
+    void *allocate(size_t n) override{return ps_malloc(n);}
+    void deallocate(void *p) override{free(p);}
+    void *reallocate(void *p,size_t n) override{return ps_realloc(p,n);}
+} alloc;
+#include "geocode.h"
+enum class Layer {Map,Traffic,Metar,Reports,Search};
+struct Result {
+    unsigned revision;
+    Layer layer;
+    Matches matches;
+    uint16_t map[240*164];
+    radar::Plane planes[256];
+    int count=0;
+    bool live=false,mapped=false,complete=false;
+    const char *wx="...";
+    std::string report[12];
+    uint32_t requested,fetched;
+    bool rateLimited=false;
+    uint32_t retrySeconds=0;
+};
+// The UI owns each published result until it returns it to this pool. Even
+// with all three layers visible, both workers can make progress independently.
+Result *take(const View &v,Layer layer){
+    Result *out;
+    xQueueReceive(available,&out,portMAX_DELAY);
+    out->layer=layer;out->revision=v.revision;out->requested=v.requested;
+    out->fetched=0;out->complete=true;out->rateLimited=false;out->retrySeconds=0;
+    return out;
+}
+void publish(Result *out){xQueueSend(ready,&out,portMAX_DELAY);}
+void release(Result *&out){
+    if(out)xQueueSend(available,&out,0);
+    out=nullptr;
+}
+double worldY(double lat){return (1-asinh(tan(lat*DEG_TO_RAD))/PI)/2;}
+struct Tile {String url;uint8_t *pixels=nullptr;uint32_t used=0,loaded=0;};
+Tile cache[12];
+Tile *cached(const String &url){
+    for(auto &t:cache)if(t.url==url&&millis()-t.loaded<tileStore::ttl*1000u)return &t;
+    return nullptr;
+}
+uint8_t *decode(){
+    if(maps.size<33||memcmp(maps.bytes+16,"\0\0\1\0\0\0\1\0",8))return nullptr;
+    unsigned w,h;
+    uint8_t *rgba=nullptr;
+    unsigned err=lodepng_decode32(&rgba,&w,&h,maps.bytes,maps.size);
+    if(err||w!=256||h!=256){Serial.printf("PNG error %u\n",err);free(rgba);return nullptr;}
+    return rgba;
+}
+struct Piece {
+    String url;
+    uint32_t key;
+    int x0,y0,area;
+    bool hit;
+};
+uint8_t *tile(const Piece &piece,bool rain,bool &store){
+    if(auto t=cached(piece.url)){t->used=millis();return t->pixels;}
+    uint8_t *rgba=nullptr;
+    if(!rain&&tileStore::load(piece.key)){
+        rgba=decode();
+        if(rgba)Serial.println("Map tile from flash");
+    }
+    if(!rgba){
+        if(!maps.get(piece.url))return nullptr;
+        rgba=decode();
+        if(!rgba)return nullptr;
+        store=!rain;
+    }
+    Tile *slot=cache;
+    for(auto &t:cache)if(!t.pixels||millis()-t.used>millis()-slot->used)slot=&t;
+    free(slot->pixels);slot->pixels=rgba;slot->url=piece.url;slot->used=slot->loaded=millis();
+    return rgba;
+}
+String radarPath;
+uint32_t radarCheck;
+time_t radarTime;
+bool radarSource(){
+    if(!radarCheck||millis()-radarCheck>=180000){
+        JsonDocument doc(&alloc);
+        if(maps.json("https://api.rainviewer.com/public/weather-maps.json",doc)){
+            radarCheck=millis();
+            JsonArray past=doc["radar"]["past"];
+            if(past.size()){
+                JsonObject last=past[past.size()-1];
+                radarPath=last["path"]|"";
+                radarTime=last["time"].as<time_t>();
+            }
+        }
+    }
+    return radarPath.startsWith("/v2/radar/");
+}
+void preview(const View &v,const Result &work){
+    auto frame=take(v,Layer::Map);
+    memcpy(frame->map,work.map,sizeof frame->map);
+    frame->mapped=work.mapped;frame->wx=work.wx;frame->complete=false;
+    publish(frame);
+}
+void layers(const View &v,Result &out,int left,int top){
+    std::fill_n(out.map,240*164,v.light?radar::rgb(217,230,236):radar::rgb(16,33,44));
+    out.mapped=false;out.wx=v.rain?"...":"OFF";
+    for(int pass=0;pass<=int(v.rain);pass++){
+        if(uxQueueMessagesWaiting(mapRequests))return;
+        if(pass&&!radarSource()){out.wx="N/A";return;}
+        int z=pass?7:v.zoom,scale=1<<(v.zoom-z),cols=1<<z;
+        bool ok=true,echo=false;
+        Piece pieces[4];
+        int n=0;
+        for(int ty=floor(double(top)/(256*scale));ty<=floor(double(top+163)/(256*scale));ty++)
+        for(int tx=floor(double(left)/(256*scale));tx<=floor(double(left+239)/(256*scale));tx++){
+            if(ty<0||ty>=cols)continue;
+            int wrapped=(tx+cols)%cols;
+            String path=String(z)+"/"+wrapped+"/"+ty;
+            Piece &p=pieces[n++];
+            p.url=pass?"https://tilecache.rainviewer.com"+radarPath+"/256/"+path+"/2/1_1.png":
+                       "https://tile.openstreetmap.org/"+path+".png";
+            p.key=(uint32_t(z)<<28)|(wrapped<<14)|ty;
+            p.x0=tx*256*scale-left;p.y0=ty*256*scale-top;
+            p.area=(std::min(240,p.x0+256*scale)-std::max(0,p.x0))*
+                   (std::min(164,p.y0+256*scale)-std::max(0,p.y0));
+            p.hit=cached(p.url)!=nullptr;
+        }
+        // Render cached pieces immediately, then fetch the largest visible gap first.
+        std::sort(pieces,pieces+n,[](const Piece &a,const Piece &b){
+            return a.hit!=b.hit?a.hit:a.area>b.area;
+        });
+        for(int i=0;i<n;++i){
+            if(uxQueueMessagesWaiting(mapRequests))return;
+            auto &piece=pieces[i];
+            bool store=false;
+            auto p=tile(piece,pass,store);
+            if(!p){ok=false;continue;}
+            int x0=piece.x0,y0=piece.y0;
+            for(int y=std::max(0,y0);y<std::min(164,y0+256*scale);y++)
+            for(int x=std::max(0,x0);x<std::min(240,x0+256*scale);x++){
+                auto c=p+4*((y-y0)/scale*256+(x-x0)/scale);
+                auto &pixel=out.map[y*240+x];
+                if(pass){
+                    uint16_t color=radar::rgb(c[0],c[1],c[2]);
+                    echo|=c[3]>0;pixel=radar::Radar<TFT_eSPI>::mix(pixel,color,c[3]*12/255);
+                }else pixel=radar::chart(c[0],c[1],c[2],v.light);
+            }
+            if(!pass&&i+1<n&&!pieces[i+1].hit)preview(v,out);
+            if(store)tileStore::save(piece.key);
+        }
+        if(!pass){
+            out.mapped=ok;
+            if(v.rain)preview(v,out);
+        }else out.wx=!ok?"N/A":time(nullptr)-radarTime>1800?"STALE":echo?"RAIN":"CLEAR";
+    }
+}
+int kind(String t,String cat){
+    if(cat=="A7"||t=="R44"||t=="R22"||t=="EC35"||t=="H145")return 2;
+    if(t.startsWith("A3")||t.startsWith("A2")||t.startsWith("B7")||t.startsWith("B3")&&t.endsWith("M")||
+       t.startsWith("E1")||t.startsWith("E2")||t.startsWith("CRJ")||t.startsWith("DH8")||
+       t.startsWith("AT7")||t.startsWith("BCS")||cat=="A5"||cat=="A3")return 0;
+    if(cat=="A1"||cat=="A2"||t.startsWith("C1")||t.startsWith("PA")||t.startsWith("SR2"))return 1;
+    return 3;
+}
+// The data worker is the sole owner of both this filtered document and
+// data.bytes, which backs its zero-copy strings. Invalidate before any reuse.
+struct TrafficCache {
+    JsonDocument doc{&alloc};
+    uint32_t stamp=0;
+    int radius=0;
+    double lat=0,lon=0;
+    void clear(){doc.clear();stamp=0;}
+    bool covers(const View &v,int distance)const{
+        if(!stamp||millis()-stamp>=15000||distance>radius)return false;
+        double a=(v.lat-lat)*DEG_TO_RAD*.5,b=(v.lon-lon)*DEG_TO_RAD*.5;
+        double d=sq(sin(a))+cos(v.lat*DEG_TO_RAD)*cos(lat*DEG_TO_RAD)*sq(sin(b));
+        return 6880.13*asin(sqrt(std::min(1.0,d)))+distance<=radius;
+    }
+} trafficCache;
+void traffic(View v,Result &out,int world,int left,int top){
+    auto &doc=trafficCache.doc;
+    int radius=std::max(1,int(ceil(154*21640*cos(v.lat*DEG_TO_RAD)/world)));
+    out.count=0;out.live=false;
+    if(!trafficCache.covers(v,radius)){
+        trafficCache.clear();
+        String url="https://api.adsb.lol/v2/lat/"+String(v.lat,5)+"/lon/"+String(v.lon,5)+"/dist/"+radius;
+        static uint32_t lastCall=0;
+        while(lastCall&&millis()-lastCall<2000){
+            if(uxQueueMessagesWaiting(requests))return;
+            delay(25);
+        }
+        lastCall=millis();
+        if(!data.get(url)){
+            out.rateLimited=data.status==429;
+            out.retrySeconds=data.retrySeconds;return;
+        }
+        JsonDocument filter;
+        for(auto k:{"lat","lon","alt_baro","seen_pos","gs","track","hex","flight","t","category"})filter["ac"][0][k]=true;
+        filter["now"]=true;
+        auto error=deserializeJson(doc,data.bytes,data.size,DeserializationOption::Filter(filter));
+        if(error){Serial.println(error.c_str());return;}
+        trafficCache.radius=radius;trafficCache.lat=v.lat;trafficCache.lon=v.lon;
+        trafficCache.stamp=millis();
+    }
+    out.fetched=trafficCache.stamp;
+    double stamp=doc["now"].as<double>();
+    if(stamp>1e11)stamp/=1000;
+    out.live=fabs(time(nullptr)-stamp)<120;
+    for(JsonObject a:doc["ac"].as<JsonArray>()){
+        if(a["alt_baro"]=="ground"||a["seen_pos"].as<float>()>60||a["lat"].isNull()||a["lon"].isNull())continue;
+        int x=(int(round((a["lon"].as<double>()+180)*world/360))-left+world)%world;
+        int y=round(worldY(a["lat"].as<double>())*world)-top;
+        if(x<0||x>=240||y<0||y>=164)continue;
+        auto &p=out.planes[out.count++];
+        String id=a["flight"]|"";id.trim();if(!id.length())id=a["hex"]|"---";
+        id.toUpperCase();id.toCharArray(p.id,sizeof(p.id));
+        snprintf(p.type,sizeof(p.type),"%s",a["t"]|"---");
+        p.kind=kind(p.type,a["category"]|"");
+        p.x=x;p.y=y+44;
+        p.altitude=a["alt_baro"]|-1;p.speed=round(a["gs"]|-1.f);p.heading=round(a["track"]|0.f);
+        if(out.count==256)break;
+    }
+    auto dist=[](const radar::Plane &p){return sq(p.x-120)+sq(p.y-126);};
+    std::sort(out.planes,out.planes+out.count,[&](const radar::Plane&a,const radar::Plane&b){return dist(a)<dist(b);});
+}
+std::string utc(time_t t){
+    struct tm tm;
+    gmtime_r(&t,&tm);
+    char b[24];strftime(b,sizeof b,"%d %H:%M UTC",&tm);
+    return b;
+}
+void reports(View v,Result &out){
+    auto d=out.report;
+    for(int i=0;i<12;i++)d[i]="--";
+    d[5]="Observation unavailable";
+    for(int k=0;k<2;k++){
+        if(k&&d[0]!="OFFLINE"){
+            auto first=take(v,Layer::Metar);
+            std::copy_n(d,12,first->report);
+            first->report[2]="SYNCING";first->report[3]="Loading forecast";
+            publish(first);
+        }
+        if(k&&uxQueueMessagesWaiting(reportRequests))return;
+        d[2*k]="OFFLINE";d[2*k+1]="Report unavailable";
+        JsonDocument doc(&alloc);
+        if(!weather.json(String("https://aviationweather.gov/api/data/")+(k?"taf":"metar")+"?ids="+v.station+"&format=json",doc)){
+            if(weather.status==204)d[2*k]="NO REPORT";
+            continue;
+        }
+        JsonObject a=doc[0];
+        if(a.isNull()||a["icaoId"]!=v.station){d[k*2]="NO REPORT";continue;}
+        if(k){
+            String issue=a["issueTime"]|"";
+            d[2]=a["validTimeTo"].as<time_t>()<=time(nullptr)?"EXPIRED ":"ISSUED ";
+            d[2]+=(issue.substring(8,10)+" "+issue.substring(11,16)+" UTC").c_str();
+            d[3]=a["rawTAF"]|"--";continue;
+        }
+        time_t stamp=a["obsTime"].as<time_t>();
+        d[0]=(time(nullptr)-stamp>5400?"OLD ":"OBS ")+utc(stamp);
+        d[1]=a["rawOb"]|"--";
+        d[4]=a["fltCat"]|"--";
+        String sky=a["cover"]|"",wx=a["wxString"]|"";
+        bool cavok=d[1].find("CAVOK")!=std::string::npos;
+        d[5]=cavok?"CAVOK":sky=="BKN"?"Broken clouds":sky=="OVC"?"Overcast":
+             sky=="SCT"?"Scattered clouds":sky=="FEW"?"Few clouds":sky=="CLR"||sky=="SKC"?"Clear":
+             sky=="VV"?"Sky obscured":sky.length()?sky.c_str():"Sky not reported";
+        if(wx.length()){
+            String code=wx.substring(0,wx.indexOf(' '));
+            String intensity=code[0]=='-'?"Light ":code[0]=='+'?"Heavy ":"";
+            if(intensity.length())code.remove(0,1);
+            d[5]=wx.c_str();
+            const char *names[][2]={{"RA","Rain"},{"SN","Snow"},{"DZ","Drizzle"},{"BR","Mist"},{"FG","Fog"},
+                {"TSRA","Thunderstorm with rain"},{"TS","Thunderstorm"},{"SHRA","Rain showers"},{"FZRA","Freezing rain"},{"HZ","Haze"}};
+            for(auto &pair:names)if(code==pair[0])d[5]=(intensity+pair[1]).c_str();
+        }
+        bool metric=v.units==1,us=v.units==2;
+        char buf[64];
+        if(!a["wspd"].isNull()){
+            String wind=a["wdir"]|"---";
+            if(a["wdir"].is<int>()){snprintf(buf,sizeof buf,"%03d\177",a["wdir"].as<int>());wind=buf;}
+            auto speed=[&](float f){return String(int(round(f*(metric?1.852:1))));};
+            wind+=" "+speed(a["wspd"].as<float>());
+            if(!a["wgst"].isNull())wind+="G"+speed(a["wgst"].as<float>());
+            wind+=metric?" km/h":" kt";
+            d[6]=a["wspd"]==0?"Calm":wind.c_str();
+        }
+        if(cavok||d[1].find(" 9999 ")!=std::string::npos)d[7]=metric?"10+ km":"6+ SM";
+        else if(!a["visib"].isNull()){
+            String vis=a["visib"].as<std::string>().c_str();
+            d[7]=(metric?String(vis.toFloat()*1.609344,1)+(vis.endsWith("+")?"+ km":" km"):vis+" SM").c_str();
+        }
+        for(int i=0;i<2;i++){
+            JsonVariant val=a[i?"dewp":"temp"];
+            if(val.isNull())continue;
+            double temp=val.as<double>();
+            snprintf(buf,sizeof buf,"%g \177%c",us?round((temp*1.8+32)*10)/10:temp,us?'F':'C');
+            d[8+i]=buf;
+        }
+        if(!a["altim"].isNull()){
+            double p=a["altim"].as<double>();
+            snprintf(buf,sizeof buf,us?"%.2f inHg":"%.0f hPa",us?p/33.86389:p);
+            d[10]=buf;
+        }
+        int base=a["vertVis"]|100000;
+        for(JsonObject c:a["clouds"].as<JsonArray>())
+            if(c["cover"]=="OVC"||c["cover"]=="BKN"||c["cover"]=="VV")base=std::min(base,c["base"]|100000);
+        if(base<100000)d[11]=(metric?String(int(round(base*.3048)))+" m":String(base)+" ft").c_str();
+        else if(cavok||sky=="CLR"||sky=="FEW"||sky=="SCT"||sky=="SKC"||sky=="NSC")d[11]="None reported";
+    }
+}
+
+void awaitClock(){
+    for(int i=0;i<100&&time(nullptr)<1700000000;i++)delay(100);
+}
+void mapWorker(void*){
+    tileStore::mount();
+    uint32_t lastUse=0;
+    for(;;){
+        View v;
+#ifndef __EMSCRIPTEN__
+        if(maps.client){
+            if(!xQueueReceive(mapRequests,&v,pdMS_TO_TICKS(100))){
+                if(waiting||updates::job!=updates::Job::Idle||millis()-lastUse>=4000)maps.close();
+                continue;
+            }
+        }else
+#endif
+        xQueueReceive(mapRequests,&v,portMAX_DELAY);
+        awaitClock();
+        int world=256<<v.zoom;
+        auto out=take(v,Layer::Map);
+        layers(v,*out,round((v.lon+180)*world/360)-120,round(worldY(v.lat)*world)-82);
+        if(uxQueueMessagesWaiting(mapRequests))release(out);
+        else publish(out);
+        lastUse=millis();
+#ifndef __EMSCRIPTEN__
+        if(waiting)maps.close();
+#endif
+        tileStore::flush();
+    }
+}
+// Cache reports by station and units, including a valid "no report" result.
+// Network failures are never cached and switching presets cannot renew age.
+struct RecentReport {
+    uint32_t stamp=0;
+    int units=0;
+    char station[5]{};
+    std::string lines[12];
+};
+RecentReport recent[6];
+void reportWorker(void*){
+    unsigned next=0;
+    for(;;){
+        View v;
+        xQueueReceive(reportRequests,&v,portMAX_DELAY);
+        awaitClock();
+        RecentReport *hit=nullptr;
+        for(auto &r:recent)if(r.stamp&&millis()-r.stamp<180000&&r.units==v.units&&!strcmp(r.station,v.station))hit=&r;
+        if(hit){
+            auto out=take(v,Layer::Reports);
+            std::copy_n(hit->lines,12,out->report);out->fetched=hit->stamp;
+            publish(out);continue;
+        }
+        // Give visible tiles priority over background prefetch on a cold boot.
+        if(!v.weather)delay(350);
+        if(uxQueueMessagesWaiting(reportRequests))continue;
+        auto out=take(v,Layer::Reports);
+        reports(v,*out);
+        weather.close();
+        if(out->report[0]!="OFFLINE"&&out->report[2]!="OFFLINE"&&!uxQueueMessagesWaiting(reportRequests)){
+            auto &r=recent[next++%6];
+            r.stamp=out->fetched=millis();r.units=v.units;strcpy(r.station,v.station);
+            std::copy_n(out->report,12,r.lines);
+        }
+        publish(out);
+    }
+}
+void worker(void*){
+    View v{};
+    uint32_t lastUse=0;
+    for(;;){
+#ifndef __EMSCRIPTEN__
+        // Reuse the active ADS-B connection between refreshes, but free the
+        // socket if the user leaves the radar or starts a firmware update.
+        if(data.client){
+            if(!xQueueReceive(requests,&v,pdMS_TO_TICKS(200))){
+                if(waiting||updates::job!=updates::Job::Idle||millis()-lastUse>=20000)data.close();
+                continue;
+            }
+        }else
+#endif
+        xQueueReceive(requests,&v,portMAX_DELAY);
+        awaitClock();
+        if(uxQueueMessagesWaiting(requests))continue;
+        auto out=take(v,v.query[0]?Layer::Search:Layer::Traffic);
+        if(v.query[0]){trafficCache.clear();geocode(v.query,v.airport,out->matches);}
+        else{
+            int world=256<<v.zoom;
+            traffic(v,*out,world,round((v.lon+180)*world/360)-120,round(worldY(v.lat)*world)-82);
+        }
+        publish(out);
+        lastUse=millis();
+        if(v.query[0])data.close();
+    }
+}
+bool begin(){
+    constexpr int pool=8;
+    requests=xQueueCreate(1,sizeof(View));
+    mapRequests=xQueueCreate(1,sizeof(View));
+    reportRequests=xQueueCreate(1,sizeof(View));
+    ready=xQueueCreate(pool,sizeof(Result*));
+    available=xQueueCreate(pool,sizeof(Result*));
+    if(!requests||!mapRequests||!reportRequests||!ready||!available||
+       !maps.begin(256*1024)||!data.begin(1024*1024)||!weather.begin(128*1024))return false;
+    for(int i=0;i<pool;++i){
+        auto mem=ps_malloc(sizeof(Result));
+        if(!mem)return false;
+        Result *p=new(mem) Result{};
+        release(p);
+    }
+    return xTaskCreatePinnedToCore(worker,"feeds",16384,nullptr,1,nullptr,0)==pdPASS&&
+           xTaskCreatePinnedToCore(reportWorker,"reports",14336,nullptr,1,nullptr,0)==pdPASS&&
+           xTaskCreatePinnedToCore(mapWorker,"tiles",16384,nullptr,1,nullptr,0)==pdPASS;
+}
+}

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_ref" in
+        '(delete)') continue ;;
+        refs/heads/*|refs/tags/v*) ;;
+        *) echo "Unexpected ref. Review before publishing." >&2; exit 1 ;;
+    esac
+    python3 scripts/privacy.py --ref "$remote_ref"
+    if [ "$(git cat-file -t "$local_sha")" != commit ]; then
+        echo "Use a branch or lightweight version tag without personal metadata." >&2
+        exit 1
+    fi
+    if [ "$remote_sha" = 0000000000000000000000000000000000000000 ]; then
+        range=$local_sha
+    else
+        range=$remote_sha..$local_sha
+    fi
+    commits=$(git rev-list "$range")
+    for commit in $commits; do
+        python3 scripts/privacy.py --commit "$commit"
+    done
+done

@@ -1,0 +1,62 @@
+name: Firmware release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish Freenove ESP32-S3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check tag and source privacy
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^#define GIGI_BUILD ([1-9][0-9]*)$/\1/p' src/version.h)
+          [[ "$GITHUB_REF" == "refs/tags/v$version" && -n "$version" ]] || {
+            echo "Select a version tag matching GIGI_BUILD"
+            exit 1
+          }
+          python3 scripts/privacy.py --commit HEAD
+
+      - name: Install build dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check platformio==6.2.0 'cryptography>=41' Pillow==11.3.0 requests
+
+      - name: Run offline tests and build
+        run: make touch-test refresh-test map-test ota-test build
+
+      - name: Verify the application image
+        run: |
+          mkdir -p dist
+          cp .pio/build/freenove/firmware.bin dist/gigiradar-freenove.bin
+          .venv/bin/python scripts/privacy.py --image dist/gigiradar-freenove.bin
+          cd dist
+          sha256sum gigiradar-freenove.bin > gigiradar-freenove.bin.sha256
+
+      - name: Publish tagged application and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "GigiRadar $GITHUB_REF_NAME" \
+            --notes "Freenove ESP32-S3 application image for the 240×320 display. Use the .bin only with the matching bootloader and partitions. Wireless installation requires a separately signed .ota asset." \
+            dist/gigiradar-freenove.bin dist/gigiradar-freenove.bin.sha256

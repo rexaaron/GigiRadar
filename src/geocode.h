@@ -1,13 +1,4 @@
 // Called only by the feed worker after a user submits a search.
-struct Place {
-    double lat,lon;
-    char name[45],area[54],station[5],code[4];
-};
-struct Matches {
-    Place items[6];
-    int count;
-    bool ok;
-};
 struct SearchCache {String key;Matches matches;};
 SearchCache searches[8];
 uint32_t lastSearch=0;

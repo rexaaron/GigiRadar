@@ -5,7 +5,7 @@ updates::Config draft;
 String entry;
 bool interval=false;
 void draw(const char *error=nullptr){
-    beginScreen(Screen::UpdateSettings);
+    beginScreen();
     ui.text(10,14,"Update settings",radar::ink,2);
     ui.button(165,0,73,43,"Back");
     bool manual=!strcmp(draft.source,"manual"),gh=!strcmp(draft.source,"github");
@@ -38,7 +38,7 @@ void open(){
     draw();
 }
 void edit(){
-    beginScreen(Screen::UpdateEntry);
+    beginScreen();
     ui.button(1,0,62,43,"Back");
     ui.centered(120,21,interval?"Minutes":!strcmp(draft.source,"github")?"Owner/repo":"URL",mint,3);
     ui.button(174,0,66,43,"Clear");
@@ -64,7 +64,7 @@ void edit(){
 }
 void entryTap(int x,int y){
     if(y<43){
-        if(x<63){draw();return;}
+        if(x<63){go(Event::Back);return;}
         if(x>=174)entry="";
     }else if(y<70)return;
     else if(y>=270){
@@ -75,7 +75,7 @@ void entryTap(int x,int y){
                 draft.minutes=n;
                 if(!n)draft.automatic=false;
             }else entry.toCharArray(draft.address,sizeof draft.address);
-            draw();return;
+            go(Event::Apply);return;
         }
         if(x<64)bank=bank?0:1;
         else if(bank)bank=3-bank;
@@ -92,8 +92,30 @@ void entryTap(int x,int y){
     edit();
 }
 void tap(int x,int y){
-    if(screen==Screen::UpdateEntry){entryTap(x,y);return;}
-    if(y<48){if(x>=160)updateScreen();return;}
+    if(screen()==Screen::Updates){
+        if(y<44&&x>=155){go(Event::Back);return;}
+        if(y>=262&&x<120){go(Event::Configure);return;}
+#ifndef __EMSCRIPTEN__
+        auto s=updates::snapshot();
+        // A scheduled check may change the right button underneath a finger.
+        // Redraw and require a fresh tap whenever its meaning has changed.
+        if(y>=262&&(shownCandidate!=s.candidate||shownManual!=(!strcmp(s.cfg.source,"manual")))){
+            updateScreen();return;
+        }
+        if(y>=262&&shownManual){go(Event::Configure);return;}
+        if(y>=262)updates::request(shownCandidate?updates::Job::Install:updates::Job::Check);
+        else if(y>=76&&y<=188)updates::pair();
+        else return;
+        updateScreen();
+#else
+        if(y>=262)go(Event::Configure);
+#endif
+        return;
+    }
+    if(screen()==Screen::UpdateEntry){entryTap(x,y);return;}
+    if(screen()!=Screen::UpdateSettings)return;
+    if(y<43){if(x>=165)go(Event::Back);return;}
+    if(y<50)return;
     if(y<100){
         const char *selected=x<81?"manual":x<151?"url":"github";
         if(strcmp(draft.source,selected)){
@@ -110,13 +132,13 @@ void tap(int x,int y){
         bool ok=updates::save(draft);
 #endif
         if(!ok){draw("Busy or storage unavailable");return;}
-        updateScreen();return;
+        go(Event::SaveUpdate);return;
     }else if(!strcmp(draft.source,"manual"))return;
     else if(y<202){
         interval=y>=154;
         entry=interval?String(int(draft.minutes)):String(draft.address);
         if(interval&&!draft.minutes)entry="";
-        bank=0;upper=false;edit();return;
+        bank=0;upper=false;go(Event::EditUpdate);return;
     }else if(y<250){
         if(!draft.minutes){draw("Set a check interval first");return;}
         draft.automatic=!draft.automatic;

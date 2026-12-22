@@ -57,3 +57,9 @@ touch-test:
 	mkdir -p .tools
 	$(CXX) -std=c++11 -Wall -Wextra -Werror tests/calibration.cpp -o .tools/touch-test
 	.tools/touch-test
+
+.PHONY: navigation-test
+navigation-test:
+	mkdir -p .tools
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror=switch -pthread $(NAV_FLAGS) tests/navigation.cpp -o .tools/navigation-test
+	.tools/navigation-test

@@ -1,5 +1,4 @@
 #pragma once
-void panelCheck();
 namespace calibration {
 touchmap::Transform active,proposed;
 touchmap::Sample sample;
@@ -16,7 +15,7 @@ void load(){
     }
 }
 void draw(){
-    beginScreen(Screen::Calibration);
+    beginScreen();
     ui.centered(120,76,"Touch calibration",radar::ink,4);
     if(phase==Targets){
         auto t=step<4?touchmap::corners[step]:touchmap::center;
@@ -49,7 +48,7 @@ void accept(touchmap::Point raw){
     if(phase!=Targets){
         if(phase==Review&&p.y>=246){start();return;}
         if(p.y<182||p.y>=246)return;
-        if(p.x<120){panelCheck();return;}
+        if(p.x<120){go(Event::Back);return;}
         if(phase==Retry||phase==StorageError){start();return;}
         if(phase==Reset)proposed={};
         if(!storage||prefs.putBytes("touch",&proposed,sizeof proposed)!=sizeof proposed){
@@ -57,10 +56,10 @@ void accept(touchmap::Point raw){
         }
         active=proposed;
         Serial.println(phase==Reset?"Touch calibration reset":"Touch calibration saved");
-        panelCheck();return;
+        go(Event::Back);return;
     }
     if(p.y>=203&&p.y<251){
-        if(p.x<120)panelCheck();
+        if(p.x<120)go(Event::Back);
         else {phase=Reset;draw();}
         return;
     }

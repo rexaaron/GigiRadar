@@ -5,7 +5,7 @@ String draftName,queryText,fields[2];
 bool searchingAirport=false,replaceField=true,badNumber=false;
 int fieldIndex=0;
 void location(){
-    beginScreen(Screen::Location);
+    beginScreen();
     ui.text(10,14,"Map center",radar::ink,4);
     ui.button(163,0,74,45,"Back");
     ui.centered(120,63,fit(draftName,224,2).c_str(),mint,2);
@@ -28,9 +28,9 @@ void startLocation(){
     if(moved)strcpy(draft.code,"PIN");
     location();
 }
-void stationDone(){stationEdit.toCharArray(draft.station,5);location();}
+void stationDone(){stationEdit.toCharArray(draft.station,5);go(Event::Apply);}
 void reviewSlot(){
-    beginScreen(Screen::Confirm);
+    beginScreen();
     ui.centered(120,37,"Replace preset?",radar::ink,4);
     const auto &before=config.airports[slot];
     ui.centered(120,83,locationNames[slot][0]?locationNames[slot]:before.station,muted,2,220);
@@ -43,7 +43,7 @@ void reviewSlot(){
     flushDisplay();
 }
 void findPlace(){
-    beginScreen(Screen::Search);
+    beginScreen();
     ui.button(1,0,65,43,"Back");
     ui.text(74,14,searchingAirport?"Find airport":"Find city",radar::ink,2);
     String q=queryText;
@@ -61,7 +61,7 @@ void findPlace(){
     flushDisplay();
 }
 void showResults(){
-    beginScreen(Screen::Results);
+    beginScreen();
     ui.text(10,15,"Results",radar::ink,4);
     ui.button(152,0,85,46,"Back");
     if(searching){
@@ -89,7 +89,7 @@ void showResults(){
     flushDisplay();
 }
 void searchChar(int c){
-    if(c==27){location();return;}
+    if(c==27){go(Event::Back);return;}
     if(c==13){
         queryText.trim();
         if(queryText.length()>=2){
@@ -98,7 +98,7 @@ void searchChar(int c){
             feeds::View job=view;
             job.airport=searchingAirport;
             queryText.toCharArray(job.query,sizeof job.query);
-            xQueueOverwrite(feeds::requests,&job);showResults();return;
+            xQueueOverwrite(feeds::requests,&job);go(Event::Submit);return;
         }
     }else if(c==8){if(queryText.length())queryText.remove(queryText.length()-1);}
     else if(queryText.length()<32&&((c>='A'&&c<='Z')||c==' '))queryText+=char(c);
@@ -117,11 +117,11 @@ void pickPlace(const feeds::Place &p){
         if(!tag.length())tag="PIN";
         tag.toCharArray(draft.code,5);
     }
-    location();
+    go(Event::Apply);
 }
 const char pad[]="123456789-0.";
 void coordinatePad(){
-    beginScreen(Screen::Coords);
+    beginScreen();
     ui.button(0,0,64,43,"Back");
     ui.centered(151,21,badNumber?(fieldIndex?"Use -180 to 180":"Use -85 to 85"):"Decimal degrees",badNumber?radar::amber:muted,3);
     for(int i=0;i<2;i++){
@@ -145,7 +145,7 @@ void startCoords(){
     fieldIndex=0;replaceField=true;badNumber=false;coordinatePad();
 }
 void coordChar(int c){
-    if(c==27){location();return;}
+    if(c==27){go(Event::Back);return;}
     badNumber=false;
     String &s=fields[fieldIndex];
     if(c==13){
@@ -158,7 +158,7 @@ void coordChar(int c){
             }
         }
         draft.lat=values[0];draft.lon=values[1];
-        draftName="Custom center";strcpy(draft.code,"PIN");location();return;
+        draftName="Custom center";strcpy(draft.code,"PIN");go(Event::Apply);return;
     }else if(c==9){fieldIndex=1-fieldIndex;replaceField=true;}
     else if(c==8||c==127){
         if(c==127)s="";else if(s.length())s.remove(s.length()-1);
@@ -173,42 +173,42 @@ void coordChar(int c){
     coordinatePad();
 }
 void locationTap(int x,int y){
-    if(screen==Screen::Location){
-        if(y<45&&x>=163)airports(false);
-        else if(y>=104&&y<155){searchingAirport=x>=120;queryText="";findPlace();}
-        else if(y>=155&&y<205)startCoords();
-        else if(y>=205&&y<255){stationEdit="";keyboard(true);}
+    if(screen()==Screen::Location){
+        if(y<45&&x>=163)go(Event::Back);
+        else if(y>=104&&y<155){searchingAirport=x>=120;queryText="";go(Event::Find);}
+        else if(y>=155&&y<205)go(Event::Coordinates);
+        else if(y>=205&&y<255)go(Event::Station);
         else if(y>=262){
-            if(x>=112){airports(true);return;}
+            if(x>=112){go(Event::SavePreset);return;}
             view.lat=draft.lat;view.lon=draft.lon;strcpy(view.code,draft.code);strcpy(view.station,draft.station);
-            currentLabel=draftName;temporary=true;releaseFrame(1);openTab(false,true);
+            currentLabel=draftName;temporary=true;panPending=false;
+            releaseFrame(0);releaseFrame(1);go(Event::Preview);
         }
-    }else if(screen==Screen::Confirm&&y>=252){
-        if(x<120){airports(true);return;}
+    }else if(screen()==Screen::Confirm&&y>=252){
+        if(x<120){go(Event::Back);return;}
         config.airports[slot]=draft;draftName.toCharArray(locationNames[slot],26);
         if(storage)prefs.putBytes("labels",locationNames,sizeof locationNames);
-        view.weather=false;selectSlot();
-    }else if(screen==Screen::Coords){
-        if(y<43&&x<64)location();
+        selectSlot();
+    }else if(screen()==Screen::Coords){
+        if(y<43&&x<64)go(Event::Back);
         else if(y>=45&&y<129){fieldIndex=(y-45)/42;replaceField=true;badNumber=false;coordinatePad();}
         else if(y>=132){
             int r=(y-132)/47;
             const int actions[]={8,127,9,13};
             coordChar(x<180?pad[r*3+x/60]:actions[r]);
         }
-    }else if(screen==Screen::Search){
-        if(y<43&&x<66)location();
+    }else if(screen()==Screen::Search){
+        if(y<43&&x<66)go(Event::Back);
         else if(y>=70&&y<270){
             int i=(y-70)/40*6+x/40;
             searchChar(i<26?'A'+i:i<28?' ':8);
         }else if(y>=270&&x>=130)searchChar(13);
-    }else if(screen==Screen::Results){
+    }else if(screen()==Screen::Results){
         if(y<46&&x>=152){
-            if(searching){view.revision++;busy=searching=false;}
-            findPlace();return;
+            go(Event::Back);return;
         }
         if(searching)return;
-        if(!matches.count&&y>=186&&y<240)startCoords();
+        if(!matches.count&&y>=186&&y<240)go(Event::Coordinates);
         else if(y>=50&&y<242){
             int n=(y-50)/64+resultPage*3;
             if(n<matches.count)pickPlace(matches.items[n]);

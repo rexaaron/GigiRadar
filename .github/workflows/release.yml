@@ -42,7 +42,9 @@ jobs:
           .venv/bin/python -m pip install --disable-pip-version-check platformio==6.2.0 'cryptography>=41' Pillow==11.3.0 requests
 
       - name: Run offline tests and build
-        run: make touch-test refresh-test map-test ota-test build
+        env:
+          NAV_FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+        run: make navigation-test touch-test refresh-test map-test ota-test build
 
       - name: Verify the application image
         run: |

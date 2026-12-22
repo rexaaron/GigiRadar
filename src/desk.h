@@ -16,7 +16,7 @@ bool mapping=false,fetchingWeather=false;
 radar::Refresh refresh;
 uint32_t received[2]={},lastAnimation=0;
 int selected=0,reportPage=0,pageCount=1,slot;
-bool busy=false,initialized=false,savingAirport=false,fromSettings=false,dragging=false;
+bool busy=false,initialized=false,dragging=false;
 String stationEdit;
 char locationNames[6][26]={};
 bool temporary=false;
@@ -69,7 +69,6 @@ void loading(){
     ui.nav(view.weather?1:0);
 }
 void displayFrame(){
-    screen=Screen::Radar;
     auto front=cache[view.weather];
     if(!front&&(view.weather||(!background&&!panPending))){
         loading();
@@ -116,10 +115,9 @@ void requestFrame(){
     job.requested=now;
     xQueueOverwrite(feeds::requests,&job);
 }
-void openTab(bool weather,bool changed=false,bool pan=false){
-    if(changed||weather)panPending=pan;
-    view.weather=weather;
-    if(changed)releaseFrame(weather);
+void refreshMap(bool pan=false){
+    panPending=pan;
+    releaseFrame(0);
     requestFrame();displayFrame();
 }
 void startDesk(){
@@ -128,7 +126,7 @@ void startDesk(){
             prefs.getBytes("display",&config,sizeof config);
         if(storage&&prefs.isKey("labels")&&prefs.getBytesLength("labels")==sizeof locationNames)
             prefs.getBytes("labels",locationNames,sizeof locationNames);
-#ifndef __EMSCRIPTEN__
+#ifndef GIGI_SIMULATOR
         if(storage&&prefs.isKey("osmhost"))feeds::searchHost=prefs.getString("osmhost","nominatim.openstreetmap.org");
 #endif
         if(!feeds::begin()){ui.centered(120,179,"Memory unavailable",radar::amber,2);flushDisplay();return;}
@@ -164,7 +162,7 @@ void updateDesk(){
         else if(f->layer==feeds::Layer::Search){
             busy=false;searching=false;matches=f->matches;
             feeds::release(f);
-            if(screen==Screen::Results)showResults();
+            if(screen()==Screen::Results)showResults();
         }else if(f->layer==feeds::Layer::Traffic){
             busy=false;received[0]=f->fetched?f->fetched:millis();
             auto old=cache[0];
@@ -194,7 +192,7 @@ void updateDesk(){
             redraw|=view.weather;
         }
     }
-    if(screen!=Screen::Radar)return;
+    if(screen()!=Screen::Radar&&screen()!=Screen::Weather)return;
     if(cache[0]&&cache[0]->live&&millis()-received[0]>=45000){
         cache[0]->live=false;redraw|=!view.weather;
     }
@@ -213,9 +211,13 @@ void updateDesk(){
     }
 }
 uint32_t lastUpdateDraw;
+#ifndef __EMSCRIPTEN__
+uint32_t shownCandidate=0;
+bool shownManual=true;
+#endif
 void updateScreen(){
     lastUpdateDraw=millis();
-    beginScreen(Screen::Updates);
+    beginScreen();
     ui.text(11,14,"Updates",radar::ink,4);
     ui.button(155,0,83,44,"Back");
 #ifdef __EMSCRIPTEN__
@@ -226,6 +228,10 @@ void updateScreen(){
     ui.button(4,262,232,54,"Configure");
 #else
     auto s=updates::snapshot();
+    const bool manual=!strcmp(s.cfg.source,"manual");
+    if(shownCandidate!=s.candidate||shownManual!=manual)flow.invalidateTouches();
+    shownCandidate=s.candidate;
+    shownManual=manual;
     char line[80];
     snprintf(line,sizeof line,"Build %u    /    %s",GIGI_BUILD,updates::running->label);
     ui.centered(120,59,line,muted,3);
@@ -246,7 +252,7 @@ void updateScreen(){
     if(s.progress&&updates::job!=updates::Job::Idle)snprintf(line,sizeof line,"%s %u%%",s.status,s.progress);
     else snprintf(line,sizeof line,"%s",s.status);
     ui.centered(120,237,line,mint,2,225);
-    if(!strcmp(s.cfg.source,"manual"))ui.button(4,262,232,54,"Configure");
+    if(manual)ui.button(4,262,232,54,"Configure");
     else{
         ui.button(4,262,114,54,"Configure");
         ui.button(122,262,114,54,s.candidate?"Install":"Check",s.candidate);
@@ -256,7 +262,7 @@ void updateScreen(){
 }
 #include "update_controls.h"
 void settings(){
-    beginScreen(Screen::Settings);
+    beginScreen();
     ui.text(11,14,"Settings",radar::ink,4);
     ui.button(133,0,105,40,"Updates");
     ui.nav(2);
@@ -276,7 +282,7 @@ void settings(){
 }
 #include "touch_screen.h"
 void panelCheck(){
-    beginScreen(Screen::Panel);
+    beginScreen();
     ui.text(10,14,"Display",radar::ink,4);
     ui.button(160,0,80,45,"Done",true);
     ui.centered(120,57,light?"The background should be light":"The background should be dark",muted,3);
@@ -293,9 +299,9 @@ void panelCheck(){
     ui.centered(120,305,"RainViewer / ADSB.lol / NOAA",muted);
     flushDisplay();
 }
-void airports(bool saving){
-    savingAirport=saving;
-    beginScreen(Screen::Airports);
+void airports(){
+    bool saving=screen()==Screen::Slots;
+    beginScreen();
     ui.text(10,14,saving?"Choose slot":"Locations",radar::ink,4);
     ui.button(164,0,76,45,"Back");
     for(int i=0;i<6;i++){
@@ -313,23 +319,24 @@ void airports(bool saving){
 }
 void selectSlot(){
     config.selected=slot;saveConfig();centerAirport();
+    panPending=false;
     releaseFrame(0);releaseFrame(1);
-    openTab(view.weather,true);
+    go(screen()==Screen::Confirm?Event::Replace:Event::SelectPreset);
 }
 void tabTap(int x){
-    if(x>=160){settings();return;}
+    if(x>=160){go(Event::Settings);return;}
     bool weather=x>=80;
-    if(screen==Screen::Radar&&!weather&&!view.weather){
+    if(screen()==Screen::Radar&&!weather){
         auto &a=config.airports[config.selected];
         if(temporary||a.lat!=view.lat||a.lon!=view.lon||view.zoom!=config.zoom){
-            centerAirport();releaseFrame(1);openTab(false,true);return;
+            centerAirport();releaseFrame(1);refreshMap();return;
         }
     }
     if(weather)reportPage=0;
-    openTab(weather);
+    go(weather?Event::Weather:Event::Radar);
 }
 void zoomMap(int step){
-    if(screen!=Screen::Radar||view.weather)return;
+    if(screen()!=Screen::Radar)return;
     int z=constrain(view.zoom+step,7,14);
     if(z==view.zoom)return;
     bool pending=background&&preview;
@@ -340,56 +347,39 @@ void zoomMap(int step){
             preview[y*240+x]=u>=0&&u<240&&w>=0&&w<164?background->map[w*240+u]:radar::panel;
         }
     }
-    config.zoom=view.zoom=z;saveConfig();openTab(false,true,pending);
+    config.zoom=view.zoom=z;saveConfig();refreshMap(pending);
 }
 #include "location.h"
 void deskTap(int x,int y){
-    if(screen==Screen::Updates){
-        if(y<48&&x>=150){settings();return;}
-        if(y>=262&&x<120){updateControls::open();return;}
-#ifndef __EMSCRIPTEN__
-        auto s=updates::snapshot();
-        if(y>=262&&!strcmp(s.cfg.source,"manual")){updateControls::open();return;}
-        if(y>=262)updates::request(s.candidate?updates::Job::Install:updates::Job::Check);
-        else if(y>=76&&y<=188)updates::pair();
-        else return;
-        updateScreen();
-#else
-        if(y>=262)updateControls::open();
-#endif
-        return;
-    }
-    if(screen>=Screen::Location){locationTap(x,y);return;}
-    if(screen==Screen::Panel){
-        if(y<45&&x>=160){settings();return;}
+    if(screen()==Screen::Panel){
+        if(y<45&&x>=160){go(Event::Back);return;}
         if(y>=138&&y<184)inverted=!inverted;
         else if(y>=184&&y<230)rotated=!rotated;
-        else if(y>=230&&y<276){calibration::start();return;}
+        else if(y>=230&&y<276){go(Event::Calibrate);return;}
         else return;
         applyPanel();
         if(storage)prefs.putUChar("panel",inverted+2*rotated);
         panelCheck();return;
     }
-    if(screen==Screen::Airports){
-        if(y<49){if(x>=164){if(savingAirport)location();else if(fromSettings)settings();else displayFrame();}return;}
-        if(y>=253){if(!savingAirport&&y>=263)startLocation();return;}
-        slot=(y-49)/68*2+x/120;
-        if(savingAirport){reviewSlot();return;}
-        selectSlot();return;
-    }
-    if(y>=266){tabTap(x);return;}
-    if(screen==Screen::Settings){
-        if(y<40){
-            if(x>=133){
-#ifndef __EMSCRIPTEN__
-                updates::pair();
-#endif
-                updateScreen();
-            }
+    if(screen()==Screen::Airports||screen()==Screen::Slots){
+        if(y<49){if(x>=164&&y<45)go(Event::Back);return;}
+        if(y>=253){
+            if(screen()==Screen::Airports&&y>=263)go(Event::EditLocation);
             return;
         }
-        if(y<85){fromSettings=true;airports(false);}
-        else if(y<130)online();
+        slot=(y-49)/68*2+x/120;
+        if(screen()==Screen::Slots)go(Event::PickSlot);
+        else selectSlot();
+        return;
+    }
+    if(y>=266){tabTap(x);return;}
+    if(screen()==Screen::Settings){
+        if(y<40){
+            if(x>=133)go(Event::Updates);
+            return;
+        }
+        if(y<85)go(Event::Locations);
+        else if(y<130)go(Event::Wifi);
         else if(y<175){
             config.units=(config.units+1)%3;releaseFrame(1);
             if(view.weather)requestFrame();
@@ -400,10 +390,10 @@ void deskTap(int x,int y){
             releaseFrame(0);panPending=false;
             if(!view.weather)requestFrame();
             settings();
-        }else panelCheck();
+        }else go(Event::Display);
         return;
     }
-    if(y<44&&x<76){fromSettings=false;airports(false);return;}
+    if(y<44&&x<76){go(Event::Locations);return;}
     auto front=cache[view.weather];
     if(view.weather){
         if(y>=221&&front){reportPage=(reportPage+1)%pageCount;displayFrame();}
@@ -411,7 +401,7 @@ void deskTap(int x,int y){
     }
     if(y<44){
         if(x<160)zoomMap(x<118?-1:1);
-        else{config.rain=!config.rain;saveConfig();openTab(false,true);}
+        else{config.rain=!config.rain;saveConfig();refreshMap();}
         return;
     }
     if(!front||!front->count)return;
@@ -449,10 +439,10 @@ void gesture(int x,int y,int dx,int dy){
             for(int j=std::max(0,dy);j<std::min(164,164+dy);j++)
                 memcpy(preview+j*240+std::max(0,dx),background->map+(j-dy)*240+std::max(0,-dx),2*(240-abs(dx)));
         }
-        openTab(false,true,pan);return;
+        refreshMap(pan);return;
     }
     if(abs(dy)>abs(dx)){
-        if((view.weather&&dy>24)||(!view.weather&&dy< -24))openTab(!view.weather);
+        if((view.weather&&dy>24)||(!view.weather&&dy< -24))go(view.weather?Event::Radar:Event::Weather);
     }else if(cache[view.weather]&&abs(dx)>18){
         int step=dx<0?1:-1,n=cache[view.weather]->count;
         if(view.weather)reportPage=std::max(0,std::min(pageCount-1,reportPage+step));

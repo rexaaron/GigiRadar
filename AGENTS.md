@@ -12,3 +12,7 @@ Never commit, push, upload, publish or otherwise expose the owner's personal dat
 ## Firmware checks
 
 Run the build and offline tests before releases. Keep the physical and browser firmware sources aligned. Use USB only for board testing. Preserve NVS, touch calibration, Wi-Fi settings and the rollback safety checks.
+
+## Navigation
+
+Define new screen transitions in `src/navigation.h`. Route input through the active screen and use `go(Event)` for navigation. Keep rendering free of screen changes. Extend the touch tests in `tests/navigation.cpp` for every new route, including Back, cancel and connection loss. Run `make navigation-test` before publishing UI changes.

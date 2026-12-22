@@ -17,6 +17,42 @@ ESP32-S3 desk flight tracker firmware. The ESP32-S3 fetches traffic, map tiles, 
 
 The display fetches current ADS-B positions on entry and every 15 seconds for the first minute after interaction. An unattended radar refreshes every 210 seconds. Cached positions are labeled after 45 seconds. Touch the screen to return to active refresh. The board reprojects recent aircraft locally when zooming inside the last query. The [ADSB.lol API](https://www.adsb.lol/docs/open-data/api) limits requests across a shared IP address. Frequent interaction can still reach the limit. The firmware observes server backoff and displays a paused state.
 
+## Navigation flow
+
+The [state machine](src/navigation.h) owns screen transitions. The firmware and browser use the same event handlers. Back from Locations returns to the tab that opened it. Selecting a preset resumes the last Radar or Weather tab. Preview and a confirmed replacement open Radar.
+
+```mermaid
+flowchart TD
+    Tabs[Radar / Weather / Settings] --> Locations
+    Locations -->|Search or edit location| Center[Map center]
+    Locations -->|Select preset| Last[Radar or Weather]
+    Center -->|Find city or airport| Search
+    Search -->|Submit| Results
+    Results -->|Select| Center
+    Results -->|No match or unavailable| Coordinates
+    Center --> Coordinates
+    Coordinates -->|Set| Center
+    Center --> Station[Weather station]
+    Station -->|Save airport| Center
+    Center -->|Preview| Radar
+    Center -->|Save preset| Slots[Choose slot]
+    Slots --> Confirm[Replace preset]
+    Confirm -->|Cancel| Slots
+    Confirm -->|Replace| Radar
+    Settings --> Updates
+    Updates -->|Configure| UpdateSettings[Update settings]
+    UpdateSettings --> Entry[Source or interval]
+    Entry -->|Done or Back| UpdateSettings
+    UpdateSettings -->|Save or Back| Updates
+    Settings --> WiFi[Wi-Fi]
+    Settings --> Display
+    Display --> Calibration[Touch calibration]
+```
+
+Coordinates returns to the screen that opened it on Back. Cancelling a search discards late results. Losing Wi-Fi cancels the current interaction and reconnects before returning to Radar. Unsaved edits are discarded on reconnect.
+
+Run `make navigation-test` to enumerate screen and event combinations, including return destinations, and replay every permitted transition through the firmware with simulated peripherals. The release workflow checks these paths under AddressSanitizer and UndefinedBehaviorSanitizer. Adding a transition without exercising it fails the test.
+
 ## Touch calibration
 
 Open **Settings → Display → Calibrate touch**. Tap and release each of the four corner targets, then the center. Tap **Save** to store the adjustment. The same correction applies to taps, pans and pinches after rotation or restart. Cancel leaves the previous calibration in place. To restore the original mapping choose **Reset → Save** on the target screen.
@@ -85,6 +121,7 @@ Run `make setup` on a fresh machine. Use Python 3.10+ for `./scripts/setup-brows
 - Touch, drag or click the display. The mouse wheel and +/− zoom. Left and right browse flights or reports. M switches between radar and weather. You can type in the location editor and use Tab for the next coordinate. The 1× and 2× buttons resize the display only.
 - Browser and board builds target different processors. The simulator does not reproduce physical panel inversion, USB, radio behavior, memory limits or actual touchscreen timing. Use the board for those tests. QEMU remains a separate serial smoke test.
 - `make map-test` runs offline regression tests. Run `.venv/bin/python scripts/font.py` to regenerate the firmware glyphs from the bundled Inter font.
+- For an end-to-end browser check with Chrome and Node.js installed, start the simulator, then run `npm install --prefix .tools/ui-browser playwright-core` and `NODE_PATH=.tools/ui-browser/node_modules node tests/navigation_web.cjs`. It uses a fresh browser profile and simulated feed responses.
 
 ## Join a network
 

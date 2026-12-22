@@ -1,6 +1,9 @@
 #pragma once
 // Browser peripherals for the same setup(), loop(), touchscreen and feed worker.
+#ifndef GIGI_UI_TEST
 #include <emscripten.h>
+#endif
+#include <atomic>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -16,12 +19,17 @@
 #include <condition_variable>
 constexpr double PI=M_PI,DEG_TO_RAD=PI/180,RAD_TO_DEG=180/PI;
 constexpr int OUTPUT=1,LOW=0,HIGH=1,WL_CONNECTED=3,WIFI_STA=1,WIFI_SCAN_RUNNING=-1;
-enum wifi_auth_mode_t {WIFI_AUTH_OPEN};
+enum wifi_auth_mode_t {WIFI_AUTH_OPEN,WIFI_AUTH_SECURED};
 inline void pinMode(int,int){}
 inline void digitalWrite(int,int){}
 inline void delay(int){}
 inline void configTime(int,int,const char*,const char*,const char*){}
+#ifdef GIGI_UI_TEST
+uint32_t testClock=100;
+inline uint32_t millis(){return testClock;}
+#else
 inline uint32_t millis(){static const double start=emscripten_get_now();return uint32_t(emscripten_get_now()-start)+1;}
+#endif
 inline void* ps_malloc(size_t n){return malloc(n);}
 inline void* ps_realloc(void *p,size_t n){return realloc(p,n);}
 template<class T>T sq(T x){return x*x;}
@@ -53,6 +61,22 @@ struct {
 } Serial;
 struct {unsigned getFreeHeap(){return 0;}unsigned getFreePsram(){return 0;}} ESP;
 
+#ifdef GIGI_UI_TEST
+#include <map>
+std::map<std::string,std::vector<uint8_t>> memorySettings;
+bool storageFailure=false;
+int readSetting(const char *key,void *dst,int n){
+    auto &data=memorySettings[key];
+    if(dst&&n==int(data.size()))memcpy(dst,data.data(),n);
+    return int(data.size());
+}
+int writeSetting(const char *key,const void *src,int n){
+    if(storageFailure)return 0;
+    const auto *bytes=static_cast<const uint8_t*>(src);
+    memorySettings[key]={bytes,bytes+n};
+    return n;
+}
+#else
 EM_JS(int,browserGet,(const char *url,uint8_t *dest,int limit),{
     try{
         const xhr=new XMLHttpRequest();
@@ -78,6 +102,7 @@ EM_JS(int,writeSetting,(const char *key,const void *src,int n),{
         return n;
     }catch{return 0;}
 });
+#endif
 struct Preferences {
     // The browser uses its host connection. Never store real Wi-Fi credentials.
     bool demo=true;
@@ -94,7 +119,12 @@ struct Preferences {
     }
     uint8_t getUChar(const char *k,uint8_t fallback){uint8_t v=fallback;readSetting(k,&v,1);return v;}
     void putUChar(const char *k,uint8_t v){writeSetting(k,&v,1);}
-    bool remove(const char *k){demo=false;return true;}
+    bool remove(const char *){
+#ifdef GIGI_UI_TEST
+        if(storageFailure)return false;
+#endif
+        demo=false;return true;
+    }
 };
 struct IP {
     operator uint32_t(){return 1;}

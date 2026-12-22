@@ -9,19 +9,9 @@
 #include <lodepng.h>
 #include <new>
 #include "roots.h"
-#include "radar.h"
+#include "feed_types.h"
 
 namespace feeds {
-struct View {
-    double lat,lon;
-    char code[5],station[5];
-    int zoom,units;
-    bool rain,weather,light;
-    unsigned revision;
-    char query[36];
-    bool airport;
-    uint32_t requested;
-};
 QueueHandle_t requests,mapRequests,reportRequests,ready,available;
 #include "transport.h"
 #include "tile_store.h"
@@ -31,21 +21,6 @@ struct Alloc:ArduinoJson::Allocator {
     void *reallocate(void *p,size_t n) override{return ps_realloc(p,n);}
 } alloc;
 #include "geocode.h"
-enum class Layer {Map,Traffic,Metar,Reports,Search};
-struct Result {
-    unsigned revision;
-    Layer layer;
-    Matches matches;
-    uint16_t map[240*164];
-    radar::Plane planes[256];
-    int count=0;
-    bool live=false,mapped=false,complete=false;
-    const char *wx="...";
-    std::string report[12];
-    uint32_t requested,fetched;
-    bool rateLimited=false;
-    uint32_t retrySeconds=0;
-};
 // The UI owns each published result until it returns it to this pool. Even
 // with all three layers visible, both workers can make progress independently.
 Result *take(const View &v,Layer layer){

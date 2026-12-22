@@ -1,330 +1,123 @@
-<!doctype html><html lang="en"><meta charset="utf-8">
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GigiRadar · Display simulator</title>
 <style>
 @font-face{font-family:Inter;src:url('/Inter.ttf');font-weight:100 900;font-display:swap}
-*{box-sizing:border-box}body{margin:0;color:#1c3031;background:#edf1f0;font:14px Inter,sans-serif}
-header,footer,.row,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-header{padding:18px 4vw;background:#fafcfb;border-bottom:1px solid #d5deda}
-strong{font-size:20px;letter-spacing:-.7px}span{color:#566a6b}
-#state{margin-left:auto;font-size:13px;font-weight:600}
-main{width:min(94vw,calc(var(--size,480px) + 2 * clamp(14px,3vw,26px)));margin:clamp(18px,5vh,65px) auto}
-.row,footer{justify-content:space-between;font-size:13px}
-select,button{color:inherit;font:inherit;font-weight:500;cursor:pointer;background:white;border:1px solid #c9d4d1;border-radius:8px;padding:8px 11px}
-nav{gap:4px}button.on{color:white;background:#203d40;border-color:#203d40}
-#case{background:linear-gradient(145deg,#2c3337,#11171b 60%);padding:clamp(14px,3vw,26px);border-radius:29px;box-shadow:0 18px 30px -14px #132f354f,inset 0 2px 2px #60676d,inset 0 -3px 3px #000;margin:17px 0 26px}
-canvas{display:block;width:100%;image-rendering:pixelated;background:#080e18;box-shadow:0 0 0 5px #090e10;border-radius:3px;cursor:grab;touch-action:none;user-select:none}
-footer{color:#526566;line-height:1.6}a{color:inherit}p{text-align:center;color:#536969;font-size:13px}
-@media(max-height:820px){main{margin:14px auto}header{padding:11px 4vw}#case{margin:12px 0 19px}}
-</style>
-<header><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="#06826c" stroke-width="2"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="16" r="8"/><path d="M16 16L26 6"/><circle cx="11" cy="19" r="2" fill="#06826c"/></svg>
-<strong>GigiRadar</strong><span>Display simulator</span><div id="state">Connecting…</div></header>
-<style>
-dialog{border:none;border-radius:16px;width:min(410px,90vw);padding:20px;color:inherit}
-dialog::backdrop{background:#0b182799}
-dialog h2{margin:0 0 12px;font-size:19px}
-dialog label{display:grid;gap:4px;margin:10px 0}
-input{font:inherit;padding:9px;border:1px solid #c9d4d1;border-radius:7px;min-width:0}
-#quick,#choices{display:flex;flex-wrap:wrap;gap:5px}
-#quick{margin-top:10px}
-#quick button{padding:7px 10px;font-size:13px}
-#choices button{width:100%;text-align:left}
-#coord{font-variant-numeric:tabular-nums;font-size:12px}
-#editor small{color:#536969}
-#editStatus{color:#993600}
-[hidden]{display:none!important}
-nav{flex-wrap:wrap}
-#case{margin-top:12px}
-#preset{max-width:205px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-#picker h3{margin:18px 0 10px;font-size:14px;color:#00755a}
-#picker label{display:flex;align-items:center;justify-content:space-between}
-#picker input{accent-color:#00755a;width:19px;height:19px}
-#choices{max-height:30vh;overflow:auto}
-#hint{line-height:1.55}
+*{box-sizing:border-box}
+body{margin:0;background:#070f16;color:#e3eff4;font:14px/1.5 Inter,sans-serif}
+header,section,nav{display:flex;align-items:center}
+header{gap:12px;background:#0d1922;border-bottom:1px solid #1c313d;padding:14px 4vw}
+strong{font-size:20px;letter-spacing:-.7px}
+header span,footer,p{color:#a7bfcc}
+#state{margin-left:auto;color:#40ff9e;font-weight:600}
+main{width:min(94vw,calc(var(--size,480px) + 322px));margin:4vh auto;display:grid;grid-template-columns:minmax(0,1fr) 248px;gap:32px}
+#case{border-radius:29px;padding:21px;background:linear-gradient(145deg,#293943,#10191f);box-shadow:0 12px 40px #0007,inset 0 1px 2px #52646b}
+canvas{display:block;width:100%;aspect-ratio:3/4;image-rendering:pixelated;background:#080e18;box-shadow:0 0 0 5px #090e10;border-radius:3px;cursor:grab;touch-action:none;user-select:none}
 canvas:active{cursor:grabbing}
-body{background:#070f16;color:#e3eff4}
-header{background:#0d1922;border-color:#1c313d;padding:12px 3vw}
-header svg{stroke:#40ff9e}
-header svg circle:last-child{fill:#40ff9e}
-span,footer,#stamp,p,#editor small{color:#a7bfcc}
-button,select,input{background:#112431;color:#ecf8ff;border-color:#243c47}
-button.on{background:#123b32;border-color:#2b7b5b;color:#40ff9e}
+section{margin:18px 0;justify-content:space-between;font-weight:600}
+nav{gap:5px}
+button{color:#ecf8ff;background:#112431;border:1px solid #243c47;padding:8px 13px;border-radius:8px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#123b32;border-color:#2b7b5b;color:#40ff9e}
 button:hover{border-color:#40ff9e}
-dialog{background:#0b1821;border:1px solid #284353}
-#picker h3,#state{color:#40ff9e}
-#editStatus{color:#ffc34a}
-#case{background:linear-gradient(145deg,#293943,#10191f);box-shadow:0 12px 40px #0007,inset 0 1px 2px #52646b}
-main{margin:16px auto}
-#quick{gap:4px}
-#quick button{padding:7px 9px}
-@media(min-width:810px){
- main{display:grid;width:min(94vw,calc(var(--size,480px) + 360px));grid-template-columns:minmax(0,calc(var(--size,480px) + 44px)) 278px;column-gap:34px;align-items:start;grid-template-rows:repeat(7,auto) 1fr}
- #case{grid-row:1/9;grid-column:1;padding:22px;margin:0}
- main>.row{margin-top:24px;gap:16px}
- main>:not(#case):not(dialog){grid-column:2}
- #preset{font-size:17px}
- #quick{margin:18px 0}
- .legend,footer{justify-content:flex-start;gap:10px}
- #hint,#coord,#stamp{text-align:left;line-height:1.55}
+h2{font-size:14px;margin:26px 0 6px}
+p{margin:0 0 12px}
+footer{padding-top:16px;border-top:1px solid #243c47;font-size:12px;font-variant-numeric:tabular-nums}
+a{color:inherit}
+@media(max-width:740px){
+ header span{display:none}
+ main{width:min(94vw,calc(var(--size,480px) + 42px));grid-template-columns:1fr;margin:18px auto;gap:6px}
 }
-@media(max-height:755px) and (min-width:810px){main{--size:min(480px,calc(75vh - 106px))}}
 </style>
-<main><div class="row"><button id="preset">Locations</button>
-<nav><button data-size="1">1×</button><button class="on" data-size="2">2×</button><button id="refresh">↻ Refresh</button><button id="settings">Settings</button></nav></div>
-<div id="quick"></div>
-<dialog id="picker"><div class="row"><h2>Settings</h2><button id="close">Close</button></div>
-<h3>Airports &amp; presets</h3><div id="choices"></div>
-<div class="row" style="margin-top:14px"><button id="edit">Edit selected</button><button class="on" id="new">+ Save map center</button></div>
-<h3>Map &amp; weather</h3>
-<label>Default zoom<select id="level"><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
-<label>Weather radar<input type="checkbox" id="radar"></label>
-<label>METAR units<select id="units">
-<option value="aviation">kt · SM · °C · hPa · ft</option>
-<option value="metric">km/h · km · °C · hPa · m</option>
-<option value="us">kt · SM · °F · inHg · ft</option>
-</select></label>
-<small>Changes are saved in this browser.</small>
-</dialog>
-<dialog id="editor"><form id="form">
-<h2 id="editorTitle">New preset</h2>
-<label>Name<input id="name" maxlength="36" required pattern=".*\S.*"></label>
-<div class="row"><label>Short code<input id="code" size="8" maxlength="4" pattern="[A-Za-z0-9]{1,4}" required></label>
-<label>Weather station (ICAO)<input id="station" size="10" maxlength="4" pattern="[a-zA-Z]{4}" required></label></div>
-<label>Latitude<input type="number" step="any" min="-85" max="85" required id="lat"></label>
-<label>Longitude<input type="number" step="any" min="-180" max="180" required id="lon"></label>
-<small>Decimal degrees. West and south are negative. Choose the airport whose METAR and TAF you want.</small>
-<div id="editStatus" role="alert"></div>
-<div class="row" style="margin-top:15px"><button type="button" id="cancel">Cancel</button><button type="button" id="remove">Remove</button><button class="on">Save preset</button></div>
-</form></dialog>
-<div id="case"><canvas width="240" height="320" aria-label="Interactive aircraft radar. Use left and right arrows to change aircraft." tabindex="0"></canvas></div>
-<style>
-.legend{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;font-size:13px;margin:17px 0}
-.legend span{display:inline-flex;align-items:center;gap:5px}
-.legend svg{background:#102332;border-radius:6px;padding:4px;width:28px;height:28px}
-footer{justify-content:center;font-size:12px;gap:8px}
-#stamp{text-align:center;font-size:13px;color:#425657}
-button:disabled{opacity:.45}
-</style>
-<p id="hint"></p><p id="coord"></p><div id="stamp">Loading map, precipitation and aircraft…</div>
-<div class="legend">
-<span><svg viewBox="-10 -10 20 20" fill="#ffc34a"><path d="M0-9L1.5-6V-3L9 2V4L1.5 1V5L4 7V8L0 7L-4 8V7L-1.5 5V1L-9 4V2L-1.5-3V-6Z"/></svg>Commercial</span>
-<span><svg viewBox="-10 -10 20 20" fill="#4ed4ff"><path d="M-1-7H1V-3H8V0H1V5H4V7H-4V5H-1V0H-8V-3H-1Z"/></svg>General aviation</span>
-<span><svg viewBox="-10 -10 20 20" stroke="#f59aff" stroke-width="2"><circle r="3" fill="#f59aff"/><path d="M-5-5L5 5M5-5L-5 5M0 0V8M-3 7H3"/></svg>Helicopter</span>
-<span><svg viewBox="-10 -10 20 20"><path stroke="#dfdfdf" fill="none" stroke-width="2" d="M0-5L5 0L0 5L-5 0Z"/></svg>Other</span>
-</div>
-<footer><a href="https://aviationweather.gov/">NOAA AWC</a><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> <a href="https://www.rainviewer.com/">RainViewer</a><a href="https://adsb.lol">ADSB.lol</a></footer>
+<header>
+<svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="#40ff9e" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="16" r="8"/><path d="M16 16L26 6"/><circle cx="11" cy="19" r="2" fill="#40ff9e"/></svg>
+<strong>GigiRadar</strong><span>Display simulator</span><div id="state" role="status">Starting…</div>
+</header>
+<main>
+<div id="case"><canvas width="240" height="320" aria-label="GigiRadar touchscreen"></canvas></div>
+<aside>
+<section>240 × 320 <nav aria-label="Display scale">
+<button data-size="1" aria-pressed="false">1×</button><button data-size="2" aria-pressed="true">2×</button>
+</nav></section>
+<h2>Navigate</h2>
+<p>Tap the display to use the firmware. Drag the map to pan. Pinch or scroll to zoom.</p>
+<p>Tap the airport code to pick a preset or edit the map center.</p>
+<h2>Keyboard</h2>
+<p>Use ← and → to browse flights or reports. Press M for weather or radar.</p>
+<p>Type a location or station directly. Tab switches coordinate fields. Enter confirms and Esc goes back.</p>
+<footer><p id="position"></p>
+Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a><br>RainViewer · ADSB.lol · NOAA</footer>
+</aside>
 </main>
 <script>
-const $=q=>document.querySelector(q),canvas=$('canvas'),ctx=canvas.getContext('2d');
-const defaults=[
- ['JFK','New York',40.6413,-73.7781,'KJFK'],['AMS','Amsterdam',52.31,4.7683,'EHAM'],
- ['LHR','London Heathrow',51.47,-0.4543,'EGLL'],['TIA','Tirana',41.4147,19.7206,'LATI'],
- ['SFO','San Francisco',37.6213,-122.379,'KSFO'],['DXB','Dubai',25.2532,55.3657,'OMDB']
-].map(([code,name,lat,lon,station])=>({code,name,lat,lon,station}));
-const storageKey='gigi.locations.v1';
-let saved;
-try{saved=JSON.parse(localStorage.getItem(storageKey))}catch{}
-let list=saved?.list?.length?saved.list:defaults.slice();
-let current=list.find(a=>a.code===saved?.code)||list[0],lat=current.lat,lon=current.lon;
-let index=0,planes=[],seq=0,defaultZoom=saved?.defaultZoom??8,zoom=defaultZoom,weather=saved?.weather??true,units=saved?.units||"aviation",report=false,page=0,pages=1,editing=false;
-function persist(){
- try{localStorage.setItem(storageKey,JSON.stringify({list,code:current.code,defaultZoom,weather,units}))}
- catch{$('#coord').textContent='Browser storage unavailable. Presets will last for this session.'}
-}
-function select(a){
- current=a;zoom=defaultZoom;lat=a.lat;lon=a.lon;index=page=0;planes=[];pages=1;
- $('#picker').close();buttons();persist();load();
-}
-function buttons(){
- $('#preset').textContent=current.code+' · '+current.name+' ▾';
- for(const id of ['quick','choices']){
-  const box=$('#'+id);box.replaceChildren();
-  for(const a of list){
-   const b=document.createElement('button');
-   b.textContent=id==='quick'?a.code:a.code+' · '+a.name+' · '+a.station;
-   b.title=a.name+' · '+a.lat+', '+a.lon;b.classList.toggle('on',a===current);
-   b.onclick=()=>select(a);box.append(b);
-  }
- }
- const add=document.createElement('button');add.textContent='+ Preset';add.onclick=()=>edit(false);$('#quick').append(add);
-}
-function edit(existing){
- editing=existing;
- $('#picker').close();$('#editorTitle').textContent=existing?'Edit preset':'Save map center';
- const a=existing?current:{code:'',name:'',lat:+lat.toFixed(6),lon:+lon.toFixed(6),station:current.station};
- for(const k of ['name','code','station','lat','lon'])$('#'+k).value=a[k];
- $('#remove').hidden=!existing||list.length===1;
- $('#editStatus').textContent='';$('#editor').showModal();
-}
-$('#form').onsubmit=e=>{
- e.preventDefault();
- const a={name:$('#name').value.trim(),code:$('#code').value.toUpperCase(),station:$('#station').value.toUpperCase(),
-          lat:+$('#lat').value,lon:+$('#lon').value};
- if(!a.name||list.some(b=>b.code===a.code&&(!editing||b!==current))){
-  $('#editStatus').textContent='Enter a name and a unique short code.';return;
- }
- if(editing)list[list.indexOf(current)]=a;else list.push(a);
- $('#editor').close();select(a);
-};
-$('#remove').onclick=()=>{
- if(list.length>1&&confirm('Remove '+current.name+' from your presets?')){
-  list=list.filter(a=>a!==current);$('#editor').close();select(list[0]);
- }
-};
-$('#cancel').onclick=()=>$('#editor').close();
-$('#new').onclick=()=>edit(false);$('#edit').onclick=()=>edit(true);
-function settings(){
- $('#level').value=defaultZoom;$('#radar').checked=weather;$('#units').value=units;
- $('#picker').showModal();
-}
-$('#level').onchange=e=>{defaultZoom=zoom=+e.target.value;persist();if(!report)render()};
-$('#radar').onchange=toggle;
-$('#units').onchange=e=>{units=e.target.value;persist();if(report)render()};
-$('#settings').onclick=$('#preset').onclick=settings;
-$('#close').onclick=()=>$('#picker').close();
-const clock=s=>new Date(s*1000).toISOString().slice(11,16)+' UTC';
-async function render(next=index,follow=planes[next]?.[2]){
- const id=++seq;
- const args=new URLSearchParams({airport:current.code,station:current.station,units,page,index:next,follow:follow||'',zoom,weather:+weather,lat,lon});
- $('.legend').hidden=report;
- $('#hint').textContent=report?'Swipe sideways for reports or tap the report bar. Swipe down to return to Radar.':
-   'Drag to pan. Pinch or scroll to zoom. Tap a plane or swipe the flight strip to browse. Tap Radar to recenter.';
- $('#coord').textContent=report?current.name+' · '+current.station:lat.toFixed(4)+', '+lon.toFixed(4)+' · Zoom '+zoom;
- canvas.setAttribute('aria-label',report?'METAR and TAF for '+current.station:'Flight map. Pan with WASD, zoom with + or -, Home to recenter.');
- try{
-  const result=await fetch((report?'/reports?':'/frame?')+args);
-  if(!result.ok)throw Error();
-  const data=await result.arrayBuffer();
-  if(id!==seq)return;
-  const length=new DataView(data).getUint32(0,true);
-  const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(data,4,length)));
-  const pixels=new Uint16Array(data.slice(4+length));
-  const img=ctx.createImageData(240,320);
-  pixels.forEach((v,i)=>{img.data.set([(v>>11)*255/31,((v>>5)&63)*255/63,(v&31)*255/31,255],4*i)});
-  ctx.putImageData(img,0,0);
-  if(report){
-   page=meta.page;pages=meta.pages;
-   $('#state').textContent='Airport weather';
-   $('#state').style.color='#40ff9e';
-   $('#stamp').textContent='NOAA Aviation Weather Center · All times UTC';
-   canvas.setAttribute('aria-label',(page===0?meta.fields.map((v,i)=>['Flight category','Conditions','Wind','Visibility','Temperature','Dew point','Altimeter','Ceiling'][i]+' '+v).join('. ')+'. ':'')+meta.reports.map(r=>r.join(' ')).join('. '));
-   return;
-  }
-  planes=meta.planes;index=meta.index;
-  $('#state').textContent=meta.live?'●  Live flights':meta.stamp?'●  Stale flights':'Flights unavailable';
-  $('#state').style.color=meta.live?'#40ff9e':'#ffc34a';
-  const wx=meta.layers;
-  $('#stamp').textContent=(meta.stamp?'Flights '+clock(meta.stamp)+'   ·   ':'')+
-    (wx.stamp?'Radar '+clock(wx.stamp)+'   ·   '+({clear:'No echoes',rain:'Precipitation',stale:'Stale radar'}[wx.wx]):'Radar '+wx.wx);
- }catch(e){if(id===seq){$('#state').textContent='Simulator offline';$('#state').style.color='#ffc34a';$('#stamp').textContent='Press Refresh to retry.'}}
-}
-function load(){
- ctx.fillStyle='#050e16';ctx.fillRect(0,0,240,320);
- ctx.fillStyle='#40ff9e';ctx.font='600 15px Inter, sans-serif';ctx.textAlign='center';
- ctx.fillText(report?'Loading weather…':'Loading radar…',120,155);
- $('#stamp').textContent=report?'Loading reports…':'Loading map…';
- render();
-}
-function swap(){report=!report;page=0;load()}
-function toggle(){weather=!weather;persist();if(!report)render()}
-function home(){lat=current.lat;lon=current.lon;render()}
-function magnify(step){zoom=Math.max(7,Math.min(12,zoom+step));render()}
-function pan(dx,dy){
- const world=256*2**zoom;
- lon=((lon+dx*360/world+540)%360)-180;
- const y=Math.asinh(Math.tan(lat*Math.PI/180))-dy*2*Math.PI/world;
- lat=Math.max(-85,Math.min(85,Math.atan(Math.sinh(y))*180/Math.PI));
- $('#stamp').textContent='Moving map…';render();
-}
-function browse(step){
- if(report){page=Math.min(pages-1,Math.max(0,page+step));render()}
- else render(index+step);
-}
-function tap(x,y){
- if(y>=266){
-  if(x>=160)return settings();
-  if(report!==(x>=80))swap();
-  else if(report){page=0;render()}
-  else home();
-  return;
- }
- if(y<44&&x<90)return settings();
- if(report){
-  if(y>=221){page=(page+1)%pages;render()}
-  return;
- }
- if(y<44){if(x>=158)toggle();return}
- if(y>=208)return browse(1);
- let near=20,hit=-1;
- planes.forEach(([px,py],i)=>{const d=Math.hypot(x-px,y-py);if(d<near){hit=i;near=d}});
- if(hit>=0)render(hit);
-}
-function point(e){
- const b=canvas.getBoundingClientRect();return [(e.clientX-b.left)*240/b.width,(e.clientY-b.top)*320/b.height];
-}
+const canvas=document.querySelector('canvas'), state=document.querySelector('#state');
+const ctx=canvas.getContext('2d',{alpha:false}), frame=ctx.createImageData(240,320);
 const fingers=new Map();
-let pinch=null,lastWheel=-Infinity;
-function distance(){
- const [[x,y],[u,v]]=fingers.values();
- return Math.hypot(u-x,v-y);
+let ready=false,version=-1;
+function paint(){
+  if(version!==Module._version()){
+    version=Module._version();
+    const pixels=Module.HEAPU16, start=Module._pixels()>>>1, out=frame.data;
+    for(let i=0;i<240*320;i++){
+      const c=pixels[start+i], r=c>>11, g=(c>>5)&63, b=c&31;
+      out[4*i]=(r<<3)|(r>>2);out[4*i+1]=(g<<2)|(g>>4);out[4*i+2]=(b<<3)|(b>>2);out[4*i+3]=255;
+    }
+    ctx.putImageData(frame,0,0);
+    const title=Module.UTF8ToString(Module._screenName());
+    if(state.textContent!==title)state.textContent=title;
+    document.querySelector('#position').textContent=Module.UTF8ToString(Module._statusLine());
+  }
+  requestAnimationFrame(paint);
+}
+var Module={
+  onRuntimeInitialized(){ready=true;requestAnimationFrame(paint)},
+  onAbort(){state.textContent='Firmware stopped';ready=false}
+};
+function point(e){
+  const r=canvas.getBoundingClientRect();
+  return [Math.max(0,Math.min(239,Math.floor((e.clientX-r.left)*240/r.width))),
+          Math.max(0,Math.min(319,Math.floor((e.clientY-r.top)*320/r.height)))];
+}
+function sample(){
+  const [a=[0,0],b=[0,0]]=fingers.values();
+  Module._touch(fingers.size,...a,...b);
 }
 canvas.onpointerdown=e=>{
- canvas.setPointerCapture(e.pointerId);
- fingers.set(e.pointerId,point(e));
- if(fingers.size===2)pinch=Math.max(1,distance());
+  if(!ready||e.button!==0||fingers.size>=2)return;
+  canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId,point(e));sample();
 };
 canvas.onpointermove=e=>{
- if(pinch!==null&&fingers.has(e.pointerId))fingers.set(e.pointerId,point(e));
-};
-canvas.onpointercancel=canvas.onlostpointercapture=e=>{
- fingers.delete(e.pointerId);
- if(!fingers.size)pinch=null;
+  if(!fingers.has(e.pointerId))return;
+  fingers.set(e.pointerId,point(e));sample();
 };
 canvas.onpointerup=e=>{
- const start=fingers.get(e.pointerId);
- if(!start)return;
- const [x,y]=point(e),dx=start[0]-x,dy=start[1]-y;
- fingers.set(e.pointerId,[x,y]);
- if(pinch!==null){
-  if(!report&&fingers.size===2){
-   const ratio=distance()/pinch;
-   if(ratio>1.18||ratio<0.85)magnify(ratio>1?1:-1);
-  }
-  fingers.delete(e.pointerId);
-  if(!fingers.size)pinch=null;
-  return;
- }
- fingers.delete(e.pointerId);
- if(Math.hypot(dx,dy)<6)return tap(x,y);
- if(!report&&start[1]>=44&&start[1]<208)return pan(Math.round(dx),Math.round(dy));
- if(Math.abs(dx)>Math.abs(dy)&&Math.abs(dx)>22)browse(dx>0?1:-1);
- else if(Math.abs(dy)>Math.abs(dx)&&(report?dy< -25:dy>25))swap();
+  if(!fingers.has(e.pointerId))return;
+  fingers.set(e.pointerId,point(e));sample();
+  fingers.delete(e.pointerId);sample();
 };
+function cancel(){
+  if(fingers.size){fingers.clear();Module._cancelTouch()}
+}
+canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(fingers.has(e.pointerId))cancel()};
+window.addEventListener('blur',cancel);
 canvas.onwheel=e=>{
- if(report||!e.deltaY)return;
- e.preventDefault();
- if(e.timeStamp-lastWheel>200){magnify(e.deltaY<0?1:-1);lastWheel=e.timeStamp}
+  if(!ready||!e.deltaY)return;
+  e.preventDefault();Module._zoomStep(e.deltaY<0?1:-1);
 };
 document.onkeydown=e=>{
- if(document.querySelector('dialog[open]')||e.metaKey||e.ctrlKey||e.altKey)return;
- const key=e.key.toLowerCase();
- if(key==='arrowright')browse(1);
- else if(key==='arrowleft')browse(-1);
- else if(key==='m')swap();
- else if(!report){
-  const steps={w:[0,-65],a:[-100,0],s:[0,65],d:[100,0]};
-  if(steps[key])pan(...steps[key]);
-  if(key==='home')home();
-  if(key==='+'||key==='=')magnify(1);
-  if(key==='-')magnify(-1);
- }
+  if(!ready||e.metaKey||e.ctrlKey||e.altKey||fingers.size)return;
+  const keys={ArrowLeft:1,ArrowRight:2,Backspace:8,Delete:127,Tab:9,Enter:13,Escape:27};
+  const code=e.key.length===1?e.key.charCodeAt(0):keys[e.key];
+  if(code&&Module._keyInput(code))e.preventDefault();
 };
-
-$('#refresh').onclick=()=>render();
-
-document.querySelectorAll('[data-size]').forEach(btn=>btn.onclick=()=>{
- $('main').style.setProperty('--size',btn.dataset.size*240+'px');
- document.querySelectorAll('[data-size]').forEach(b=>b.classList.toggle('on',b===btn));
-});
-buttons();render();setInterval(()=>{if(!document.hidden)render()},20000);
-</script></html>
+for(const button of document.querySelectorAll('[data-size]')){
+  button.onclick=()=>{
+    document.querySelector('main').style.setProperty('--size',button.dataset.size*240+'px');
+    for(const other of document.querySelectorAll('[data-size]'))other.setAttribute('aria-pressed',String(other===button));
+  };
+}
+</script>
+<script src="/firmware.js" onerror="state.textContent='Build the browser firmware first'"></script>
+</html>
